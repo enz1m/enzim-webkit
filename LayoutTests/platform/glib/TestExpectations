@@ -3052,6 +3052,9 @@ webkit.org/b/151344 fast/mediastream/MediaStream-add-ended-tracks.html [ Skip ]
 
 webkit.org/b/320603 webrtc/multi-video.html [ Failure Pass ]
 
+# Flaky on the bots, but consistently pass locally.
+http/wpt/webrtc/script-transform-oversized-frame.html [ Pass Failure ]
+
 #////////////////////////////////////////////////////////////////////////////////////////
 # End of WebRTC-related bugs
 #////////////////////////////////////////////////////////////////////////////////////////

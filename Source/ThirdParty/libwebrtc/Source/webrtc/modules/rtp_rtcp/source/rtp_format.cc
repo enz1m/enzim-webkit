@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <vector>
@@ -99,6 +100,12 @@ absl_nonnull std::unique_ptr<RtpPacketizer> RtpPacketizer::Create(
 std::vector<int> RtpPacketizer::SplitAboutEqually(
     size_t payload_size,
     const PayloadSizeLimits& limits) {
+#ifdef WEBRTC_WEBKIT_BUILD
+  // payload_size can come from an RTCEncodedVideoFrame replaced by web content. Reject
+  // sizes that would narrow to a non-positive int below.
+  if (!payload_size || payload_size > static_cast<size_t>(std::numeric_limits<int>::max()))
+    return { };
+#endif
   // First or last packet larger than normal are unsupported.
   RTC_DCHECK_GE(limits.first_packet_reduction_len, 0);
   RTC_DCHECK_GE(limits.last_packet_reduction_len, 0);
