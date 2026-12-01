@@ -23,3 +23,17 @@ repository's `runtime/engine.json` selects the engine source and compatible buil
 
 Upstream component licenses, authorship and file notices are retained. Downstream
 commit authorship does not replace the notices in imported or modified files.
+
+## Upstream backports
+
+The fork stays on its `324516@main` base between rebases. Security and crash
+fixes that upstream backports to `webkitglib/2.54` are cherry-picked on top with
+`git cherry-pick -x`, keeping the original authorship. When the base already
+contains an equivalent `main` commit, the `main` commit is used; fixes still
+limited to the Safari branch are taken from `webkitglib/2.54`. A commit that needed
+adapting to this base ends with a `Backport note`.
+
+Downstream changes later merged upstream are reverted in favour of the upstream
+commit. The spare web process per data store and the timed-out idle callback
+fix were replaced this way in December 2026. The WPE default that enables
+`requestIdleCallback` remains.
