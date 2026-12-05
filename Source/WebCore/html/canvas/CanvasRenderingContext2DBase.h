@@ -267,12 +267,12 @@ public:
     using Direction = CanvasDirection;
     void setDirection(Direction);
 
-    class FontProxy final : public FontSelectorClient {
+    class FontProxy final : public RefCounted<FontProxy>, public FontSelectorClient {
     public:
-        FontProxy() = default;
+        static Ref<FontProxy> create();
+        Ref<FontProxy> clone() const;
+
         virtual ~FontProxy();
-        FontProxy(const FontProxy&);
-        FontProxy& operator=(const FontProxy&);
 
         bool realized() const { return m_font.hasFontSelector(); }
         void initialize(FontSelector&, const FontCascade&);
@@ -296,6 +296,12 @@ public:
         void update(NOESCAPE const Invocable<void(FontCascadeDescription&)> auto&);
 
     private:
+        FontProxy() = default;
+
+        // Use clone() to create a ref-counted copy.
+        FontProxy(const FontProxy&);
+        FontProxy& operator=(const FontProxy&);
+
         void update(FontSelector&);
         void fontsNeedUpdate(FontSelector&) final;
 
@@ -304,6 +310,13 @@ public:
 
     struct State final {
         State();
+
+        State clone() const;
+
+        // Explicit copy constructor definition inhibits these,
+        // so we have to explicitly define them.
+        State(State&&) = default;
+        State& operator=(State&&) = default;
 
         String unparsedStrokeColor;
         String unparsedFillColor;
@@ -336,7 +349,7 @@ public:
         String wordSpacing;
 
         String unparsedFont;
-        FontProxy font;
+        Ref<FontProxy> font;
         // The font description `unparsedFont` was resolved against. Relative values in the font
         // shorthand depend on it, so `font` is stale once it no longer matches the canvas element.
         FontCascadeDescription fontResolutionBase;
@@ -354,6 +367,10 @@ public:
         String fontString() const;
         String globalCompositeOperationString() const;
         String shadowColorString() const;
+
+    private:
+        // Use clone() to make a copy instead.
+        State(const State&) = default;
     };
     const Vector<State, 1>& stateStack() LIFETIME_BOUND;
     bool hasPendingFullCanvasInvalidation() const { return m_fullCanvasInvalidationPending; }
