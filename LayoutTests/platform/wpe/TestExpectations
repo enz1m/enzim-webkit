@@ -1309,3 +1309,5 @@ webkit.org/b/328195 [ Debug ] inspector/unit-tests/debouncer.html [ Failure Pass
 webkit.org/b/328195 [ Debug ] inspector/unit-tests/throttler.html [ Failure Pass ]
 webkit.org/b/328195 inspector/worker/debugger-pause.html [ Failure Pass ]
 webkit.org/b/309202 webaudio/audiomix-bufferingpolicy.html [ Pass Timeout ]
+
+inspector/model/remote-object/finalizationregistry-unregister-token-use-after-free.html [ Pass ]
