@@ -3024,6 +3024,17 @@ bool WebProcessProxy::isAssociatedWithPage(WebPageProxyIdentifier pageID) const
     return false;
 }
 
+// API::FrameInfo resolves its page through the frame identifier a web process sends in FrameInfoData,
+// so that frame must belong to a page this process hosts. An unknown frame resolves to no page.
+bool WebProcessProxy::isAssociatedWithPageOfFrame(FrameIdentifier frameID) const
+{
+    RefPtr frame = WebFrameProxy::webFrame(frameID);
+    if (!frame)
+        return true;
+    RefPtr page = frame->page();
+    return !page || isAssociatedWithPage(page->identifier());
+}
+
 WebProcessPool* WebProcessProxy::processPoolIfExists() const
 {
     if (m_isPrewarmed || m_isInProcessCache)

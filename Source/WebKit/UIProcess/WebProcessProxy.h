@@ -368,6 +368,7 @@ public:
     bool hasGrantedSandboxExtensionForFile(const URL&) const;
 
     bool isAssociatedWithPage(WebPageProxyIdentifier) const;
+    bool isAssociatedWithPageOfFrame(WebCore::FrameIdentifier) const;
 
     void updateTextCheckerState();
 
