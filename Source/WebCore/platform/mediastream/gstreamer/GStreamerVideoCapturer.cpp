@@ -136,6 +136,10 @@ GstElement* GStreamerVideoCapturer::createConverter()
     auto* bin = gst_bin_new(nullptr);
     auto* videorate = makeGStreamerElement("videorate"_s, "videorate"_s);
 
+    // Live camera timestamps can start well after the beginning of the segment.
+    // Start at the first captured frame to avoid generating a backlog of duplicates.
+    g_object_set(videorate, "skip-to-first", TRUE, nullptr);
+
     // The workaround below doesn't seem necessary anymore in GStreamer 1.28 and beyond.
     // Fixed by: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/commit/6f623af4d745efaacd0c8639b99536def4a65c78
     if (!gst_check_version(1, 28, 0)) {
