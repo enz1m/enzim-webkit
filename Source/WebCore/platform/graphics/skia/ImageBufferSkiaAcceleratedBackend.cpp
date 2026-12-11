@@ -402,7 +402,11 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
         msaaSampleCount = 1;
     }
     SkSurfaceProps properties = FontRenderOptions::singleton().createSurfaceProps(flags);
-    auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
+    // A process that composites in the GPU process bounds its cache for the
+    // scratch resources of canvas drawing; the canvases themselves live as
+    // long as their elements, so they are not counted against it.
+    auto budgeted = ProcessCapabilities::compositesInGPUProcess() ? skgpu::Budgeted::kNo : skgpu::Budgeted::kYes;
+    auto surface = SkSurfaces::RenderTarget(grContext, budgeted, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
     if (!surface || !surface->getCanvas())
         return nullptr;
 
