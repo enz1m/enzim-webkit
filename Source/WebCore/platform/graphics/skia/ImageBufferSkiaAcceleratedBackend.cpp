@@ -188,7 +188,8 @@ auto CanvasDMABufSwapchain::allocate(GrDirectContext& grContext, const SkImageIn
     textureInfo.fFormat = GL_RGBA8;
     auto backendTexture = GrBackendTextures::MakeGL(info.width(), info.height(), skgpu::Mipmapped::kNo, textureInfo);
     SkSurfaceProps properties;
-    auto surface = SkSurfaces::WrapBackendTexture(&grContext, backendTexture, kTopLeft_GrSurfaceOrigin, 0, kRGBA_8888_SkColorType, info.refColorSpace(), &properties);
+    // The GPU process imports the buffer as sRGB, so the copy converts canvases in other color spaces.
+    auto surface = SkSurfaces::WrapBackendTexture(&grContext, backendTexture, kTopLeft_GrSurfaceOrigin, 0, kRGBA_8888_SkColorType, SkColorSpace::MakeSRGB(), &properties);
     if (!surface)
         return std::nullopt;
 
