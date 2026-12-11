@@ -29,6 +29,7 @@
 #if USE(SKIA)
 #include "FontRenderOptions.h"
 #include "GLContext.h"
+#include "ProcessCapabilities.h"
 #include "SkiaCanvasPolicy.h"
 
 WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
@@ -264,7 +265,9 @@ static size_t initializeMaxResourceCacheBytes(GrDirectContext* grContext)
     size_t memorySize = WTF::ramSize();
     if (memorySize < s_lowEndDeviceMemoryThresholdBytes)
         grContext->setResourceCacheLimit(s_lowEndMaxResourceCacheBytes);
-    else if (memorySize < s_highEndDeviceMemoryThresholdBytes)
+    // A web process that composites in the GPU process draws only canvases,
+    // and every web process keeps a cache of its own.
+    else if (memorySize < s_highEndDeviceMemoryThresholdBytes || ProcessCapabilities::compositesInGPUProcess())
         grContext->setResourceCacheLimit(s_maxResourceCacheBytes);
     // Use GrDirectContext default (256MB) for high end devices.
     return grContext->getResourceCacheLimit();
