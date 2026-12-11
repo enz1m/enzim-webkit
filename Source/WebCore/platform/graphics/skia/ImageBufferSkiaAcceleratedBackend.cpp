@@ -64,7 +64,174 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
 #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
 #endif
 
+#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER) && USE(GBM)
+#include "BitmapTexture.h"
+#include "CoordinatedPlatformLayerBufferDMABuf.h"
+#include "DMABufBuffer.h"
+#include "DRMDeviceManager.h"
+#include "GBMDevice.h"
+#include "GBMVersioning.h"
+#include <drm_fourcc.h>
+#include <wtf/MainThread.h>
+WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+#include <skia/core/SkCanvas.h>
+#include <skia/core/SkPaint.h>
+#include <skia/gpu/ganesh/gl/GrGLBackendSurface.h>
+#include <skia/gpu/ganesh/gl/GrGLTypes.h>
+WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+#if USE(LIBEPOXY)
+#include <epoxy/gl.h>
+#else
+#include <GLES3/gl3.h>
+#endif
+#endif
+
 namespace WebCore {
+
+#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER) && USE(GBM)
+// A web process that composites in the GPU process has no compositor of its
+// own to draw a canvas texture. The canvas keeps drawing into its texture, and
+// each displayed frame is copied on the GPU into a DMA-BUF the GPU process
+// imports. A buffer is reused once the layer no longer holds it.
+class CanvasDMABufSwapchain {
+    WTF_MAKE_TZONE_ALLOCATED(CanvasDMABufSwapchain);
+    WTF_MAKE_NONCOPYABLE(CanvasDMABufSwapchain);
+public:
+    static bool isSupported();
+
+    CanvasDMABufSwapchain() = default;
+
+    std::unique_ptr<CoordinatedPlatformLayerBuffer> present(GrDirectContext&, SkSurface& source);
+
+private:
+    struct Buffer {
+        // The DMA-BUF given to the layer; another reference means it is shown.
+        RefPtr<DMABufBuffer> exported;
+        RefPtr<BitmapTexture> texture;
+        sk_sp<SkSurface> surface;
+    };
+
+    Buffer* acquire(GrDirectContext&, const SkImageInfo&);
+    static std::optional<Buffer> allocate(GrDirectContext&, const SkImageInfo&);
+
+    static constexpr size_t maximumBufferCount = 3;
+    Vector<Buffer, maximumBufferCount> m_buffers;
+};
+
+WTF_MAKE_TZONE_ALLOCATED_IMPL(CanvasDMABufSwapchain);
+
+bool CanvasDMABufSwapchain::isSupported()
+{
+    if (!isMainThread())
+        return false;
+
+    static const bool supported = [] {
+        const char* disable = getenv("WEBKIT_CANVAS_DISABLE_GBM");
+        if (disable && *disable != '0')
+            return false;
+        auto& display = PlatformDisplay::sharedDisplay();
+        if (display.type() != PlatformDisplay::Type::GBM)
+            return false;
+        const auto& extensions = display.eglExtensions();
+        if (!extensions.KHR_image_base || !extensions.EXT_image_dma_buf_import)
+            return false;
+        return !!DRMDeviceManager::singleton().mainGBMDevice(DRMDeviceManager::NodeType::Render);
+    }();
+    return supported;
+}
+
+auto CanvasDMABufSwapchain::allocate(GrDirectContext& grContext, const SkImageInfo& info) -> std::optional<Buffer>
+{
+    auto device = DRMDeviceManager::singleton().mainGBMDevice(DRMDeviceManager::NodeType::Render);
+    if (!device)
+        return std::nullopt;
+
+    // RGBA in memory, as the canvas texture.
+    const uint32_t fourcc = DRM_FORMAT_ABGR8888;
+    Vector<uint64_t, 1> modifiers;
+    for (const auto& format : PlatformDisplay::sharedDisplay().bufferFormats()) {
+        if (format.fourcc.value == fourcc) {
+            modifiers = format.modifiers;
+            break;
+        }
+    }
+    auto enableModifiers = modifiers.isEmpty() || (modifiers.size() == 1 && modifiers[0] == DRM_FORMAT_MOD_INVALID)
+        ? DMABufBufferAttributes::EnableModifiers::No : DMABufBufferAttributes::EnableModifiers::Yes;
+
+    struct gbm_bo* bo = nullptr;
+    if (enableModifiers == DMABufBufferAttributes::EnableModifiers::Yes)
+        bo = gbm_bo_create_with_modifiers2(device->device(), info.width(), info.height(), fourcc, modifiers.span().data(), modifiers.size(), GBM_BO_USE_RENDERING);
+    if (!bo) {
+        enableModifiers = DMABufBufferAttributes::EnableModifiers::No;
+        bo = gbm_bo_create(device->device(), info.width(), info.height(), fourcc, GBM_BO_USE_RENDERING);
+    }
+    if (!bo)
+        return std::nullopt;
+
+    auto attributes = DMABufBufferAttributes::fromGBMBufferObject(bo, enableModifiers);
+    gbm_bo_destroy(bo);
+    if (!attributes)
+        return std::nullopt;
+
+    auto& display = PlatformDisplay::sharedDisplay();
+    auto image = DMABufBuffer::createEGLImage(display.glDisplay(), *attributes);
+    if (!image)
+        return std::nullopt;
+    Ref texture = BitmapTexture::create(image, { info.width(), info.height() });
+    display.destroyEGLImage(image);
+    // Creating the texture changed GL state behind Skia.
+    grContext.resetContext();
+
+    GrGLTextureInfo textureInfo;
+    textureInfo.fTarget = GL_TEXTURE_2D;
+    textureInfo.fID = texture->id();
+    textureInfo.fFormat = GL_RGBA8;
+    auto backendTexture = GrBackendTextures::MakeGL(info.width(), info.height(), skgpu::Mipmapped::kNo, textureInfo);
+    SkSurfaceProps properties;
+    auto surface = SkSurfaces::WrapBackendTexture(&grContext, backendTexture, kTopLeft_GrSurfaceOrigin, 0, kRGBA_8888_SkColorType, info.refColorSpace(), &properties);
+    if (!surface)
+        return std::nullopt;
+
+    return Buffer { DMABufBuffer::create(WTF::move(*attributes)), WTF::move(texture), WTF::move(surface) };
+}
+
+auto CanvasDMABufSwapchain::acquire(GrDirectContext& grContext, const SkImageInfo& info) -> Buffer*
+{
+    for (auto& buffer : m_buffers) {
+        if (buffer.exported->hasOneRef())
+            return &buffer;
+    }
+    if (m_buffers.size() == maximumBufferCount)
+        return nullptr;
+    auto buffer = allocate(grContext, info);
+    if (!buffer)
+        return nullptr;
+    m_buffers.append(WTF::move(*buffer));
+    return &m_buffers.last();
+}
+
+std::unique_ptr<CoordinatedPlatformLayerBuffer> CanvasDMABufSwapchain::present(GrDirectContext& grContext, SkSurface& source)
+{
+    auto info = source.imageInfo();
+    auto* buffer = acquire(grContext, info);
+    if (!buffer)
+        return nullptr;
+
+    // The snapshot is released before the canvas draws again, so the copy
+    // does not make Skia duplicate the canvas texture.
+    {
+        auto snapshot = source.makeImageSnapshot();
+        if (!snapshot)
+            return nullptr;
+        SkPaint paint;
+        paint.setBlendMode(SkBlendMode::kSrc);
+        buffer->surface->getCanvas()->drawImage(snapshot, 0, 0, SkSamplingOptions(), &paint);
+    }
+    auto fence = SkiaUtilities::flushAndSubmitSurfaceWithFence(&grContext, buffer->surface.get());
+    auto alphaMode = info.isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied;
+    return CoordinatedPlatformLayerBufferDMABuf::create(Ref { *buffer->exported }, alphaMode, CoordinatedPlatformLayerBuffer::Origin::TopLeft, WTF::move(fence), nullptr);
+}
+#endif
 
 // GraphicsContextSkia retains this canvas reference across recording/surface target changes.
 class SkiaSwitchableCanvas final : public SkNWayCanvas {
@@ -196,9 +363,16 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
     if (parameters.purpose != RenderingPurpose::Canvas && !ProcessCapabilities::canUseAcceleratedBuffers())
         return nullptr;
 
-    // Without a GL context of its own the process renders canvases on the CPU.
-    if (ProcessCapabilities::compositesInGPUProcess())
+    if (ProcessCapabilities::compositesInGPUProcess()) {
+#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER) && USE(GBM)
+        // A canvas is drawn with the GPU only when its frames can reach the
+        // GPU process as DMA-BUFs; other buffers stay on the CPU.
+        if (parameters.purpose != RenderingPurpose::Canvas || !CanvasDMABufSwapchain::isSupported())
+            return nullptr;
+#else
         return nullptr;
+#endif
+    }
 
 #if !PLATFORM(WIN)
     if (!PlatformDisplay::sharedDisplayIfExists())
@@ -249,6 +423,10 @@ ImageBufferSkiaAcceleratedBackend::ImageBufferSkiaAcceleratedBackend(const Image
     // Use a content layer for canvas.
     if (parameters.purpose == RenderingPurpose::Canvas)
         lazyInitialize(m_layerContentsDisplayDelegate, GraphicsLayerContentsDisplayDelegateCoordinated::create());
+#endif
+#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER) && USE(GBM)
+    if (parameters.purpose == RenderingPurpose::Canvas && ProcessCapabilities::compositesInGPUProcess())
+        m_dmabufSwapchain = makeUnique<CanvasDMABufSwapchain>();
 #endif
 }
 
@@ -439,6 +617,18 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
     m_layerContentsDisplayDelegate->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(),
         SkiaUtilities::flushAndSubmitSurfaceWithFence(grContext, m_surface.get())));
 #else
+#if USE(GBM)
+    if (m_dmabufSwapchain) {
+        image = nullptr;
+        if (auto buffer = m_dmabufSwapchain->present(*grContext, *m_surface))
+            m_layerContentsDisplayDelegate->setDisplayBuffer(WTF::move(buffer));
+        else if (auto snapshot = m_surface->makeImageSnapshot()) {
+            // Without a free buffer the frame goes as pixels.
+            if (auto raster = snapshot->makeRasterImage(grContext))
+                m_layerContentsDisplayDelegate->setDisplayBuffer(CoordinatedPlatformLayerBufferSkiaImage::create(raster, nullptr));
+        }
+    } else
+#endif
     if (threadSafeGrContext) {
         if (coalesceSubmission && !image->platformImage()->isTextureBacked())
             flushContext();

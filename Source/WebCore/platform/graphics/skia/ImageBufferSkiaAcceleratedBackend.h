@@ -41,6 +41,9 @@ namespace WebCore {
 
 class GraphicsContextSkia;
 class SkiaSwitchableCanvas;
+#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER) && USE(GBM)
+class CanvasDMABufSwapchain;
+#endif
 
 class ImageBufferSkiaAcceleratedBackend final : public ImageBufferSkiaSurfaceBackend {
     WTF_MAKE_TZONE_ALLOCATED(ImageBufferSkiaAcceleratedBackend);
@@ -73,6 +76,10 @@ private:
     RefPtr<GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final;
 
     const RefPtr<GraphicsLayerContentsDisplayDelegate> m_layerContentsDisplayDelegate;
+#endif
+#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER) && USE(GBM)
+    // Hands displayed frames to a compositor in the GPU process.
+    std::unique_ptr<CanvasDMABufSwapchain> m_dmabufSwapchain;
 #endif
 
     bool m_hasActiveRecording : 1 { false };
