@@ -34,6 +34,7 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
 #include <skia/gpu/ganesh/GrBackendSurface.h>
 #include <skia/gpu/ganesh/GrContextThreadSafeProxy.h>
 WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+#include <wtf/Lock.h>
 #include <wtf/ThreadSafeRefCounted.h>
 #include <wtf/unix/UnixFileDescriptor.h>
 
@@ -76,6 +77,19 @@ public:
     std::optional<SampleRange> sampleRange() const { return m_sampleRange; }
     void setSampleRange(SampleRange sampleRange) { m_sampleRange = sampleRange; }
 
+    // Signalled once a compositor in another process has finished reading
+    // the buffer, so that its producer can write it again.
+    void setReleaseFence(WTF::UnixFileDescriptor&& fence)
+    {
+        Locker locker { m_releaseFenceLock };
+        m_releaseFence = WTF::move(fence);
+    }
+    WTF::UnixFileDescriptor takeReleaseFence()
+    {
+        Locker locker { m_releaseFenceLock };
+        return WTF::move(m_releaseFence);
+    }
+
     EGLImage createEGLImage(GLDisplay&) const;
     static EGLImage createEGLImage(GLDisplay&, const Attributes&);
 #if USE(GSTREAMER)
@@ -108,6 +122,8 @@ private:
     std::optional<ColorSpace> m_colorSpace;
     std::optional<TransferFunction> m_transferFunction;
     std::optional<SampleRange> m_sampleRange;
+    Lock m_releaseFenceLock;
+    WTF::UnixFileDescriptor m_releaseFence WTF_GUARDED_BY_LOCK(m_releaseFenceLock);
 #if USE(TEXTURE_MAPPER)
     std::unique_ptr<CoordinatedPlatformLayerBuffer> m_buffer;
 #else

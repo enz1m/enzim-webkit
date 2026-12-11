@@ -72,6 +72,7 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
 #include "GBMDevice.h"
 #include "GBMVersioning.h"
 #include <drm_fourcc.h>
+#include <poll.h>
 #include <wtf/MainThread.h>
 WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
 #include <skia/core/SkCanvas.h>
@@ -92,7 +93,8 @@ namespace WebCore {
 // A web process that composites in the GPU process has no compositor of its
 // own to draw a canvas texture. The canvas keeps drawing into its texture, and
 // each displayed frame is copied on the GPU into a DMA-BUF the GPU process
-// imports. A buffer is reused once the layer no longer holds it.
+// imports. A buffer is reused once the layer no longer holds it, after the
+// GPU process has finished reading it.
 class CanvasDMABufSwapchain {
     WTF_MAKE_TZONE_ALLOCATED(CanvasDMABufSwapchain);
     WTF_MAKE_NONCOPYABLE(CanvasDMABufSwapchain);
@@ -199,8 +201,18 @@ auto CanvasDMABufSwapchain::allocate(GrDirectContext& grContext, const SkImageIn
 auto CanvasDMABufSwapchain::acquire(GrDirectContext& grContext, const SkImageInfo& info) -> Buffer*
 {
     for (auto& buffer : m_buffers) {
-        if (buffer.exported->hasOneRef())
-            return &buffer;
+        if (!buffer.exported->hasOneRef())
+            continue;
+        // The copy into the buffer waits on the GPU for the last frame that
+        // showed it, unless that frame has already finished, as it usually has.
+        if (auto releaseFence = buffer.exported->takeReleaseFence()) {
+            struct pollfd descriptor { releaseFence.value(), POLLIN, 0 };
+            if (poll(&descriptor, 1, 0) != 1) {
+                if (auto fence = GLFence::importFD(PlatformDisplay::sharedDisplay().glDisplay(), WTF::move(releaseFence)))
+                    fence->serverWait();
+            }
+        }
+        return &buffer;
     }
     if (m_buffers.size() == maximumBufferCount)
         return nullptr;

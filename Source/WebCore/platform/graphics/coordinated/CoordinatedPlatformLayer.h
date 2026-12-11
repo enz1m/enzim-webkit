@@ -38,6 +38,7 @@
 #include <wtf/MainThread.h>
 #include <wtf/ThreadSafeRefCounted.h>
 #include <wtf/ThreadSafeWeakPtr.h>
+#include <wtf/unix/UnixFileDescriptor.h>
 
 #if USE(TEXTURE_MAPPER)
 #include "TextureMapperAnimation.h"
@@ -211,7 +212,7 @@ public:
     // Records what flushPositionChanges() and flushCompositingState() would
     // apply, for a compositor in the GPU process. Returns whether anything
     // changed.
-    bool flushCompositingStateRemote(const OptionSet<CompositionReason>&, CoordinatedLayerChanges&);
+    bool flushCompositingStateRemote(const OptionSet<CompositionReason>&, CoordinatedLayerChanges&, const WTF::UnixFileDescriptor& releaseFence);
     // A compositor that lost this layer's state receives all of it again.
     WEBCORE_EXPORT void markAllChangesPending();
 #endif

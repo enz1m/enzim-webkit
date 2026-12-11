@@ -753,7 +753,7 @@ void ThreadedCompositor::renderLayerTreeRemotely(const OptionSet<CompositionReas
     if (auto clearColor = m_surface->skiaClearColor(reasons))
         frame.clearColor = *clearColor;
     if (!(reasons.hasExactlyOneBitSet() && reasons.contains(CompositionReason::Animation)))
-        m_sceneState->flushCompositingStateRemote(reasons, frame.layers, frame.removedLayers);
+        m_sceneState->flushCompositingStateRemote(reasons, frame.layers, frame.removedLayers, m_surface->lastRemoteRenderingFence());
 
     auto hasRunningAnimations = m_surface->renderFrameRemotely(WTF::move(frame));
 
@@ -1064,7 +1064,7 @@ void ThreadedCompositor::releaseMemory(WTF::Critical critical)
                     return;
             }
             CoordinatedCompositorFrame frame { protectedThis->m_sceneState->rootLayer().id() };
-            protectedThis->m_sceneState->flushCompositingStateRemote(CompositionReason::RenderingUpdate, frame.layers, frame.removedLayers);
+            protectedThis->m_sceneState->flushCompositingStateRemote(CompositionReason::RenderingUpdate, frame.layers, frame.removedLayers, protectedThis->m_surface->lastRemoteRenderingFence());
             protectedThis->m_surface->releaseMemoryRemotely(WTF::move(frame), critical == WTF::Critical::Yes);
             if (critical == WTF::Critical::Yes && protectedThis->m_suspendedCount > 0)
                 protectedThis->m_surface->releaseUnusedBuffersWhileHidden();

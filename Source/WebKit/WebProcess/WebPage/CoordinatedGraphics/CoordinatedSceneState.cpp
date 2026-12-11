@@ -150,7 +150,7 @@ void CoordinatedSceneState::flushCompositingState(const OptionSet<CompositionRea
 }
 
 #if !USE(TEXTURE_MAPPER)
-void CoordinatedSceneState::flushCompositingStateRemote(const OptionSet<CompositionReason>& reasons, Vector<CoordinatedLayerChanges>& changes, Vector<PlatformLayerIdentifier>& removedLayers)
+void CoordinatedSceneState::flushCompositingStateRemote(const OptionSet<CompositionReason>& reasons, Vector<CoordinatedLayerChanges>& changes, Vector<PlatformLayerIdentifier>& removedLayers, const UnixFileDescriptor& releaseFence)
 {
     ASSERT(!isMainRunLoop());
     {
@@ -167,7 +167,7 @@ void CoordinatedSceneState::flushCompositingStateRemote(const OptionSet<Composit
     Locker stateLock { m_stateLock };
     auto flush = [&](CoordinatedPlatformLayer& layer) {
         CoordinatedLayerChanges layerChanges { layer.id() };
-        if (layer.flushCompositingStateRemote(reasons, layerChanges))
+        if (layer.flushCompositingStateRemote(reasons, layerChanges, releaseFence))
             changes.append(WTF::move(layerChanges));
     };
     flush(m_rootLayer);

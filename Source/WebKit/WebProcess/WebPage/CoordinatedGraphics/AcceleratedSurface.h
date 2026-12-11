@@ -179,6 +179,9 @@ public:
     // Returns whether animations are still running, or nothing when no frame
     // was rendered.
     std::optional<bool> renderFrameRemotely(CoordinatedCompositorFrame&&);
+    // Signalled when the GPU has finished the last frame rendered remotely;
+    // empty when that frame was finished before its reply or is unknown.
+    const WTF::UnixFileDescriptor& lastRemoteRenderingFence() const LIFETIME_BOUND { return m_remoteCompositor.lastRenderingFence; }
     // Returns the target of a frame the GPU process did not render to the
     // swap chain instead of sending it.
     void discardFrame();
@@ -581,6 +584,7 @@ private:
         // A stray FrameDone must not complete a frame still being rendered.
         unsigned framesInFlight { 0 };
         bool isReady { false };
+        WTF::UnixFileDescriptor lastRenderingFence;
     } m_remoteCompositor;
 #endif
     RefPtr<WTF::RunLoop> m_compositingRunLoop;

@@ -1312,6 +1312,8 @@ std::optional<bool> AcceleratedSurface::renderFrameRemotely(CoordinatedComposito
         RendererBufferFormat::Usage createdBuffersUsage { RendererBufferFormat::Usage::Rendering };
     };
     auto reply = std::make_shared<Reply>();
+    // Until this frame's reply, the GPU may still be reading what it shows.
+    m_remoteCompositor.lastRenderingFence = { };
     m_remoteCompositor.connection->sendWithAsyncReplyOnDispatcher(Messages::RemoteCoordinatedCompositor::RenderFrame(WTF::move(frame)), remoteCompositorReplyQueue(), [reply](UnixFileDescriptor&& renderingFence, bool hasRunningAnimations, bool rendered, Vector<uint32_t>&& evictedImages, Vector<DMABufBufferAttributes>&& createdBuffers, RendererBufferFormat::Usage createdBuffersUsage) {
         SkiaPictureSerializer::singleton().forgetImages(evictedImages);
         reply->renderingFence = WTF::move(renderingFence);
@@ -1332,6 +1334,7 @@ std::optional<bool> AcceleratedSurface::renderFrameRemotely(CoordinatedComposito
         return std::nullopt;
     }
 
+    m_remoteCompositor.lastRenderingFence = reply->renderingFence.duplicate();
     m_target->setRenderingFenceFD(WTF::move(reply->renderingFence));
     return reply->hasRunningAnimations;
 }

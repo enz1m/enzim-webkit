@@ -1567,7 +1567,7 @@ void CoordinatedPlatformLayer::markAllChangesPending()
         Change::Position, Change::Preserves3D, Change::Replica, Change::Size, Change::Transform });
 }
 
-bool CoordinatedPlatformLayer::flushCompositingStateRemote(const OptionSet<CompositionReason>& reasons, CoordinatedLayerChanges& changes)
+bool CoordinatedPlatformLayer::flushCompositingStateRemote(const OptionSet<CompositionReason>& reasons, CoordinatedLayerChanges& changes, const UnixFileDescriptor& releaseFence)
 {
     ASSERT(!isMainThread());
     Locker locker { m_lock };
@@ -1705,6 +1705,12 @@ bool CoordinatedPlatformLayer::flushCompositingStateRemote(const OptionSet<Compo
             // that is still shown.
             auto buffer = WTF::move(m_contentsBuffer.pending);
             auto* pending = buffer.get();
+#if USE(GBM)
+            // Every frame that showed the replaced buffer has been rendered,
+            // so the last frame's fence tells its producer when it is free.
+            if (auto* replaced = dynamicDowncast<CoordinatedPlatformLayerBufferDMABuf>(m_contentsBuffer.committed.get()); replaced && replaced != pending && releaseFence)
+                replaced->dmabuf().setReleaseFence(releaseFence.duplicate());
+#endif
             m_contentsBuffer.committed = WTF::move(buffer);
 #if USE(GBM)
             auto sendDMABuf = [&](const DMABufBuffer& dmabuf, UnixFileDescriptor&& fence, bool isOpaque, CoordinatedPlatformLayerBuffer::Origin origin) {

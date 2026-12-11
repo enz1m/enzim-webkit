@@ -32,6 +32,7 @@
 #include <wtf/HashSet.h>
 #include <wtf/Lock.h>
 #include <wtf/ThreadSafeRefCounted.h>
+#include <wtf/unix/UnixFileDescriptor.h>
 
 namespace WebCore {
 class CoordinatedPlatformLayer;
@@ -64,7 +65,9 @@ public:
     // Marks every layer's state as changed and drops their tiles, so that a
     // new compositor in the GPU process receives all of it again.
     void resendToRemoteCompositor();
-    void flushCompositingStateRemote(const OptionSet<WebCore::CompositionReason>&, Vector<WebCore::CoordinatedLayerChanges>&, Vector<WebCore::PlatformLayerIdentifier>& removedLayers);
+    // A contents buffer replaced in this flush gets releaseFence, the fence of
+    // the last frame the remote compositor rendered.
+    void flushCompositingStateRemote(const OptionSet<WebCore::CompositionReason>&, Vector<WebCore::CoordinatedLayerChanges>&, Vector<WebCore::PlatformLayerIdentifier>& removedLayers, const WTF::UnixFileDescriptor& releaseFence);
 #endif
     void invalidate();
 
