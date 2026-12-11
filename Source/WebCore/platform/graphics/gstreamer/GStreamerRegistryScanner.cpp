@@ -27,6 +27,7 @@
 #include "GStreamerCommon.h"
 #include "PlatformScreen.h"
 #include "ScreenProperties.h"
+#include "VP9Utilities.h"
 #include <fnmatch.h>
 #include <gst/pbutils/codec-utils.h>
 #include <wtf/NeverDestroyed.h>
@@ -824,6 +825,18 @@ GStreamerRegistryScanner::CodecLookupResult GStreamerRegistryScanner::isHEVCCode
     return areCapsSupported(configuration, h265Caps, shouldCheckForHardwareUse);
 }
 
+// Hardware VP9 decoders usually take profiles 0 and 2 only, and name them in
+// their caps; the profile decides which decoder plays a stream.
+GStreamerRegistryScanner::CodecLookupResult GStreamerRegistryScanner::isVP9CodecSupported(const String& codec, bool shouldCheckForHardwareUse) const
+{
+    auto record = parseVPCodecParametersIgnoringColorFields(codec);
+    if (!record)
+        return { false, nullptr };
+    auto profile = makeString(static_cast<unsigned>(record->profile)).utf8();
+    GRefPtr caps = adoptGRef(gst_caps_new_simple("video/x-vp9", "profile", G_TYPE_STRING, profile.data(), nullptr));
+    return areCapsSupported(Configuration::Decoding, caps, shouldCheckForHardwareUse);
+}
+
 GStreamerRegistryScanner::CodecLookupResult GStreamerRegistryScanner::isCodecSupported(Configuration configuration, const String& codec, bool shouldCheckForHardwareUse, CaseSensitiveCodecName caseSensitive) const
 {
     // If the codec is named like a mimetype (eg: video/avc) remove the "video/" part.
@@ -836,6 +849,8 @@ GStreamerRegistryScanner::CodecLookupResult GStreamerRegistryScanner::isCodecSup
         result = isAVC1CodecSupported(configuration, codecName, shouldCheckForHardwareUse);
     else if (codecName.startsWith("hev1"_s) || codecName.startsWith("hvc1"_s))
         result = isHEVCCodecSupported(configuration, codecName, shouldCheckForHardwareUse);
+    else if (configuration == Configuration::Decoding && codecName.startsWith("vp09."_s) && m_decoderCodecMap.contains("vp09*"_s))
+        result = isVP9CodecSupported(codecName, shouldCheckForHardwareUse);
     else if (codecName.startsWith("ac-4"_s) && !parseAC4LevelAndProfile(codecName))
         result = { false, nullptr };
     else {
