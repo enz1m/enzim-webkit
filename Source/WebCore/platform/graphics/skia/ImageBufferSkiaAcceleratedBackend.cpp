@@ -228,7 +228,12 @@ std::unique_ptr<CoordinatedPlatformLayerBuffer> CanvasDMABufSwapchain::present(G
         paint.setBlendMode(SkBlendMode::kSrc);
         buffer->surface->getCanvas()->drawImage(snapshot, 0, 0, SkSamplingOptions(), &paint);
     }
-    auto fence = SkiaUtilities::flushAndSubmitSurfaceWithFence(&grContext, buffer->surface.get());
+    // The GPU process waits for an exported fence; any other fence makes this thread wait for the copy.
+    grContext.flush(buffer->surface.get());
+    grContext.submit(GrSyncCpu::kNo);
+    auto fence = GLFence::createExportable(PlatformDisplay::sharedDisplay().glDisplay());
+    if (!fence)
+        fence = SkiaUtilities::flushAndSubmitSurfaceWithFence(&grContext, buffer->surface.get());
     auto alphaMode = info.isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied;
     return CoordinatedPlatformLayerBufferDMABuf::create(Ref { *buffer->exported }, alphaMode, CoordinatedPlatformLayerBuffer::Origin::TopLeft, WTF::move(fence), nullptr);
 }
