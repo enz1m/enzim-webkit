@@ -643,6 +643,10 @@ inline bool ElementRuleCollector::ruleMatches(const RuleData& ruleData, unsigned
 
 void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDataVector& rules, const MatchRequest& matchRequest)
 {
+    const bool hasContainerQueries = matchRequest.ruleSet.hasContainerQueries();
+    const bool hasScopeRules = matchRequest.ruleSet.hasScopeRules();
+    const bool includeEmptyRules = m_shouldIncludeEmptyRules;
+
     for (auto& ruleData : rules) {
         if (!ruleData.isEnabled()) [[unlikely]]
             continue;
@@ -653,14 +657,14 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
         if (m_selectorMatchingState && m_selectorMatchingState->selectorFilter.fastRejectSelector(ruleData.descendantSelectorIdentifierHashes()))
             continue;
 
-        if (matchRequest.ruleSet.hasContainerQueries() && !containerQueriesMatch(ruleData, matchRequest)) {
+        if (hasContainerQueries && !containerQueriesMatch(ruleData, matchRequest)) {
             if (ruleData.pseudoElementBoxGeneration() == PseudoElementBoxGeneration::Normal)
                 m_pseudoElementBoxGeneration = PseudoElementBoxGeneration::Normal;
             continue;
         }
 
         std::optional<Vector<ScopingRootWithDistance>> scopingRoots;
-        if (matchRequest.ruleSet.hasScopeRules()) {
+        if (hasScopeRules) {
             auto [result, roots] = scopeRulesMatch(ruleData, matchRequest);
             if (!result)
                 continue;
@@ -670,7 +674,7 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
         auto& rule = ruleData.styleRule();
 
         // If the rule has no properties to apply, then ignore it in the non-debug mode.
-        if (rule.properties().isEmpty() && !m_shouldIncludeEmptyRules)
+        if (rule.properties().isEmpty() && !includeEmptyRules)
             continue;
 
         auto addRuleIfMatches = [&] (const ScopingRootWithDistance* scopingRootWithDistance = nullptr) {
