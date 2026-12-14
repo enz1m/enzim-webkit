@@ -243,6 +243,21 @@ void ExtensionStyleSheets::addDisplayNoneSelector(const String& identifier, cons
         document->styleScope().didChangeExtensionStyleSheets();
 }
 
+void ExtensionStyleSheets::addDisplayNoneSelectors(const String& identifier, const Vector<std::pair<String, uint32_t>>& selectors)
+{
+    if (selectors.isEmpty())
+        return;
+    Ref document = m_document;
+    auto result = m_contentExtensionSelectorSheets.ensure(identifier, [&] {
+        return ContentExtensionStyleSheet::create(protect(document));
+    });
+    if (result.isNewEntry)
+        m_userStyleSheets.append(protect(result.iterator->value->styleSheet()));
+
+    if (protect(result.iterator->value)->addDisplayNoneSelectors(selectors))
+        document->styleScope().didChangeExtensionStyleSheets();
+}
+
 void ExtensionStyleSheets::maybeAddContentExtensionSheet(const String& identifier, StyleSheetContents& sheet)
 {
     ASSERT(sheet.isUserStyleSheet());

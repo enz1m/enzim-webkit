@@ -42,6 +42,7 @@ ContentExtensionStyleSheet::ContentExtensionStyleSheet(Document& document)
     : m_styleSheet(CSSStyleSheet::create(StyleSheetContents::create(contentExtensionCSSParserContext()), document))
 {
     m_styleSheet->contents().setIsUserStyleSheet(true);
+    m_styleSheet->contents().setIsContentExtensionDisplayNoneSheet(true);
 }
 
 ContentExtensionStyleSheet::~ContentExtensionStyleSheet()
@@ -61,6 +62,22 @@ bool ContentExtensionStyleSheet::addDisplayNoneSelector(const String& selector, 
     css.append('{');
     css.append(ContentExtensionsBackend::displayNoneCSSRule());
     css.append('}');
+    protect(m_styleSheet->contents())->parseString(css.toString());
+    return true;
+}
+
+bool ContentExtensionStyleSheet::addDisplayNoneSelectors(const Vector<std::pair<String, uint32_t>>& selectors)
+{
+    StringBuilder css;
+    const auto& rule = ContentExtensionsBackend::displayNoneCSSRule();
+    for (const auto& [selector, selectorID] : selectors) {
+        ASSERT(selectorID != std::numeric_limits<uint32_t>::max());
+        if (!m_addedSelectorIDs.add(selectorID).isNewEntry)
+            continue;
+        css.append(selector, '{', rule, '}');
+    }
+    if (css.isEmpty())
+        return false;
     protect(m_styleSheet->contents())->parseString(css.toString());
     return true;
 }

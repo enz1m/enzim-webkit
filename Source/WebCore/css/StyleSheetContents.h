@@ -97,6 +97,10 @@ public:
 
     void setIsUserStyleSheet(bool b) { m_isUserStyleSheet = b; }
     bool isUserStyleSheet() const { return m_isUserStyleSheet; }
+    void setIsContentExtensionDisplayNoneSheet(bool b) { m_isContentExtensionDisplayNoneSheet = b; }
+    bool isContentExtensionDisplayNoneSheet() const { return m_isContentExtensionDisplayNoneSheet; }
+    std::optional<uint64_t> contentExtensionSelectorHash() const { return m_contentExtensionSelectorHash; }
+    void setContentExtensionSelectorHash(uint64_t hash) const { m_contentExtensionSelectorHash = hash; }
     void setHasSyntacticallyValidCSSHeader(bool b) { m_hasSyntacticallyValidCSSHeader = b; }
     bool hasSyntacticallyValidCSSHeader() const { return m_hasSyntacticallyValidCSSHeader; }
 
@@ -144,7 +148,7 @@ public:
     Vector<CSSStyleSheet*> clients() const { return m_clients; }
 
     bool isMutable() const { return m_isMutable; }
-    void setMutable() { m_isMutable = true; }
+    void setMutable() { m_isMutable = true; m_contentExtensionSelectorHash = std::nullopt; }
 
     bool hasNestingRules() const;
     void clearHasNestingRulesCache() { m_hasNestingRulesCache = { }; }
@@ -184,6 +188,7 @@ private:
     AtomString m_defaultNamespace;
 
     bool m_isUserStyleSheet;
+    bool m_isContentExtensionDisplayNoneSheet { false };
     bool m_loadCompleted { false };
     bool m_hasSyntacticallyValidCSSHeader { true };
     bool m_didLoadErrorOccur { false };
@@ -191,6 +196,7 @@ private:
     bool m_isMutable { false };
     mutable bool m_hasResolvedNesting { false };
     mutable std::optional<bool> m_hasNestingRulesCache;
+    mutable std::optional<uint64_t> m_contentExtensionSelectorHash;
     unsigned m_inMemoryCacheCount { 0 };
 
     CSSParserContext m_parserContext;

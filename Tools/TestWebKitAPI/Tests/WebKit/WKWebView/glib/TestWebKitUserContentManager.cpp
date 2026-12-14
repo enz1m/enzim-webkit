@@ -658,6 +658,107 @@ static void testUserContentManagerContentFilter(WebViewTest* test, gconstpointer
     webkit_user_content_filter_unref(filter);
 }
 
+
+static void testUserContentManagerRuleSetCacheIsolation(WebViewTest* test, gconstpointer)
+{
+    static const char* kBoxHTML = "<html><body><div id=box>hello</div></body></html>";
+
+    // 1. Two views with identical selector ("div") and different declarations must not share a RuleSet.
+    WebKitUserStyleSheet* sheetA = webkit_user_style_sheet_new(
+        "div { z-index: 600; }",
+        WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_STYLE_LEVEL_USER,
+        nullptr, nullptr);
+    webkit_user_content_manager_add_style_sheet(test->m_userContentManager.get(), sheetA);
+    webkit_user_style_sheet_unref(sheetA);
+    test->loadHtml(kBoxHTML, nullptr);
+    test->waitUntilLoadFinished();
+    GUniqueOutPtr<GError> error;
+    JSCValue* resA = test->runJavaScriptAndWaitUntilFinished("getComputedStyle(document.getElementById('box')).zIndex", &error.outPtr());
+    g_assert_no_error(error.get());
+    GUniquePtr<char> zIndexA(jsc_value_to_string(resA));
+    g_assert_cmpstr(zIndexA.get(), ==, "600");
+
+    // Second view (ephemeral/private) with same selector "div" and different declaration z-index: 500.
+    GRefPtr<WebKitUserContentManager> managerB = adoptGRef(webkit_user_content_manager_new());
+    WebKitUserStyleSheet* sheetB = webkit_user_style_sheet_new(
+        "div { z-index: 500; }",
+        WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_STYLE_LEVEL_USER,
+        nullptr, nullptr);
+    webkit_user_content_manager_add_style_sheet(managerB.get(), sheetB);
+    webkit_user_style_sheet_unref(sheetB);
+    GRefPtr<WebKitNetworkSession> ephemeralSession = adoptGRef(webkit_network_session_new_ephemeral());
+    GRefPtr<WebKitWebView> viewB = adoptGRef(WEBKIT_WEB_VIEW(g_object_new(
+        WEBKIT_TYPE_WEB_VIEW,
+        "web-context", test->m_webContext.get(),
+        "network-session", ephemeralSession.get(),
+        "user-content-manager", managerB.get(),
+        nullptr)));
+    test->assertObjectIsDeletedWhenTestFinishes(G_OBJECT(viewB.get()));
+    webkit_web_view_load_html(viewB.get(), kBoxHTML, nullptr);
+    GMainLoop* loopB = g_main_loop_new(nullptr, FALSE);
+    gulong sigB = g_signal_connect_swapped(viewB.get(), "load-changed", G_CALLBACK(+[](GMainLoop* loop, WebKitLoadEvent ev) {
+        if (ev == WEBKIT_LOAD_FINISHED)
+            g_main_loop_quit(loop);
+    }), loopB);
+    g_main_loop_run(loopB);
+    g_signal_handler_disconnect(viewB.get(), sigB);
+
+    struct EvalCtx { GMainLoop* loop; GUniquePtr<char> value; };
+    EvalCtx ctxB { loopB, nullptr };
+    webkit_web_view_evaluate_javascript(viewB.get(), "getComputedStyle(document.getElementById('box')).zIndex", -1, nullptr, nullptr, nullptr, +[](GObject* src, GAsyncResult* res, gpointer data) {
+        auto* ctx = static_cast<EvalCtx*>(data);
+        GUniqueOutPtr<GError> err;
+        GRefPtr<JSCValue> val = adoptGRef(webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err.outPtr()));
+        g_assert_no_error(err.get());
+        ctx->value.reset(jsc_value_to_string(val.get()));
+        g_main_loop_quit(ctx->loop);
+    }, &ctxB);
+    g_main_loop_run(loopB);
+    g_assert_cmpstr(ctxB.value.get(), ==, "500");
+    g_main_loop_unref(loopB);
+
+    webkit_user_content_manager_remove_all_style_sheets(test->m_userContentManager.get());
+
+    // 2. Content-extension css-display-none hides #box; removing the filter invalidates the cached RuleSet.
+    static const char* kDisplayNoneFilter =
+        "[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\"#box\"}}]";
+    GUniquePtr<char> storePath(g_build_filename(Test::dataDirectory(), "ruleset-cache-isolation-filters", nullptr));
+    GRefPtr<WebKitUserContentFilterStore> store = adoptGRef(webkit_user_content_filter_store_new(storePath.get()));
+    GRefPtr<GBytes> filterBytes = adoptGRef(g_bytes_new_static(kDisplayNoneFilter, strlen(kDisplayNoneFilter)));
+    struct FilterCtx { GMainLoop* loop; WebKitUserContentFilter* filter; };
+    FilterCtx fctx { g_main_loop_new(nullptr, FALSE), nullptr };
+    webkit_user_content_filter_store_save(store.get(), "HideBoxFilter", filterBytes.get(), nullptr, +[](GObject* src, GAsyncResult* res, gpointer data) {
+        auto* ctx = static_cast<FilterCtx*>(data);
+        GUniqueOutPtr<GError> err;
+        ctx->filter = webkit_user_content_filter_store_save_finish(WEBKIT_USER_CONTENT_FILTER_STORE(src), res, &err.outPtr());
+        g_assert_no_error(err.get());
+        g_main_loop_quit(ctx->loop);
+    }, &fctx);
+    g_main_loop_run(fctx.loop);
+    g_main_loop_unref(fctx.loop);
+    g_assert_nonnull(fctx.filter);
+
+    webkit_user_content_manager_add_filter(test->m_userContentManager.get(), fctx.filter);
+    test->loadHtml(kBoxHTML, "http://example.com/");
+    test->waitUntilLoadFinished();
+    JSCValue* boxHidden = test->runJavaScriptAndWaitUntilFinished("getComputedStyle(document.getElementById('box')).display", &error.outPtr());
+    g_assert_no_error(error.get());
+    GUniquePtr<char> boxHiddenStr(jsc_value_to_string(boxHidden));
+    g_assert_cmpstr(boxHiddenStr.get(), ==, "none");
+
+    webkit_user_content_manager_remove_filter(test->m_userContentManager.get(), fctx.filter);
+    test->loadHtml(kBoxHTML, "http://example.com/");
+    test->waitUntilLoadFinished();
+    JSCValue* boxVisible = test->runJavaScriptAndWaitUntilFinished("getComputedStyle(document.getElementById('box')).display", &error.outPtr());
+    g_assert_no_error(error.get());
+    GUniquePtr<char> boxVisibleStr(jsc_value_to_string(boxVisible));
+    g_assert_cmpstr(boxVisibleStr.get(), ==, "block");
+
+    webkit_user_content_filter_unref(fctx.filter);
+}
+
 static void serverCallback(SoupServer* server, SoupServerMessage* message, const char* path, GHashTable*, gpointer)
 {
     soup_server_message_set_status(message, SOUP_STATUS_OK, nullptr);
@@ -686,6 +787,7 @@ void beforeAll()
     UserScriptMessageTest::add("WebKitUserContentManager", "script-message-from-dom-bindings", testUserContentManagerScriptMessageFromDOMBindings);
 #endif
     WebViewTest::add("WebKitUserContentManager", "content-filter", testUserContentManagerContentFilter);
+    WebViewTest::add("WebKitUserContentManager", "ruleset-cache-isolation", testUserContentManagerRuleSetCacheIsolation);
 }
 
 void afterAll()

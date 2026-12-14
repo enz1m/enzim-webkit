@@ -77,6 +77,7 @@ public:
 
 #if ENABLE(CONTENT_EXTENSIONS)
     void addDisplayNoneSelector(const String& identifier, const String& selector, uint32_t selectorID);
+    void addDisplayNoneSelectors(const String& identifier, const Vector<std::pair<String, uint32_t>>& selectors);
     void maybeAddContentExtensionSheet(const String& identifier, StyleSheetContents&);
 #endif
 

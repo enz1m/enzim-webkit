@@ -87,6 +87,13 @@ static bool isFlatpakSpawnUsable()
     if (ret)
         return *ret;
 
+    if (const auto forceSandbox = UTF8CStringView::unsafeFromUTF8(getenv("WEBKIT_FORCE_SANDBOX"))) {
+        if (forceSandbox == "1"_s) {
+            ret = true;
+            return true;
+        }
+    }
+
     // For our usage to work we need flatpak >= 1.5.2 on the host and flatpak-xdg-utils > 1.0.1 in the sandbox.
     // Use the same working directory as flatpakSpawn(). The current working directory might not be visible in the sub-sandbox.
     GRefPtr<GSubprocess> process = adoptGRef(g_subprocess_new(static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE),
@@ -98,7 +105,7 @@ static bool isFlatpakSpawnUsable()
         ret = g_subprocess_wait_check(process.get(), nullptr, nullptr);
 
     if (!*ret)
-        g_warning("flatpak-spawn --sandbox is not usable. Sandboxed processes will be spawned without a sandbox.");
+        g_warning("flatpak-spawn --sandbox is not usable. Sandboxed process launch will fail.");
 
     return *ret;
 }
@@ -289,8 +296,12 @@ void ProcessLauncher::launchProcess()
 #if OS(LINUX)
     bool sandboxEnabled = m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("enable-sandbox"_s) == "true"_s;
 
-    if (sandboxEnabled && isInsideFlatpak() && isFlatpakSpawnUsable())
-        process = flatpakSpawn(launcher.get(), m_launchOptions, argv, webkitClientSocketValue, &error.outPtr());
+    if (sandboxEnabled && isInsideFlatpak()) {
+        if (isFlatpakSpawnUsable())
+            process = flatpakSpawn(launcher.get(), m_launchOptions, argv, webkitClientSocketValue, &error.outPtr());
+        else
+            g_error("flatpak-spawn --sandbox is not usable; refusing to spawn an unsandboxed process inside Flatpak.");
+    }
 #if ENABLE(BUBBLEWRAP_SANDBOX)
     // You cannot use bubblewrap within Flatpak or some containers so lets ensure it never happens.
     // Snap can allow it but has its own limitations that require workarounds.

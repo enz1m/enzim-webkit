@@ -48,6 +48,7 @@ public:
     virtual ~ContentExtensionStyleSheet();
 
     bool addDisplayNoneSelector(const String& selector, uint32_t selectorID);
+    bool addDisplayNoneSelectors(const Vector<std::pair<String, uint32_t>>& selectors);
 
     CSSStyleSheet& styleSheet() { return m_styleSheet.get(); }
 

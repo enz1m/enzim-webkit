@@ -120,10 +120,97 @@ RuleSet* ScopeRuleSets::styleForDeclarationOrigin(DeclarationOrigin origin)
     return nullptr;
 }
 
+namespace {
+struct CachedUserRuleSetEntry {
+    Vector<const StyleSheetContents*> sheetPointers;
+    Vector<unsigned> ruleCounts;
+    Vector<uint64_t> textHashes;
+    Ref<RuleSet> ruleSet;
+};
+
+static Vector<CachedUserRuleSetEntry>& userRuleSetCache()
+{
+    static NeverDestroyed<Vector<CachedUserRuleSetEntry>> cache;
+    return cache.get();
+}
+}
+
+void ScopeRuleSets::clearUserRuleSetCache()
+{
+    userRuleSetCache().clear();
+}
+
 void ScopeRuleSets::initializeUserStyle()
 {
     CheckedRef extensionStyleSheets = protect(m_styleResolver.document())->extensionStyleSheets();
     auto& mediaQueryEvaluator = m_styleResolver.mediaQueryEvaluator();
+
+    const auto& docUserSheets = extensionStyleSheets->documentUserStyleSheets();
+    bool cacheable = !extensionStyleSheets->pageUserSheet()
+        && extensionStyleSheets->injectedUserStyleSheets().isEmpty()
+        && !docUserSheets.isEmpty()
+        && docUserSheets.size() <= 4;
+
+    Vector<const StyleSheetContents*> sheetPointers;
+    Vector<unsigned> ruleCounts;
+    Vector<uint64_t> textHashes;
+    if (cacheable) {
+        sheetPointers.reserveInitialCapacity(docUserSheets.size());
+        ruleCounts.reserveInitialCapacity(docUserSheets.size());
+        textHashes.reserveInitialCapacity(docUserSheets.size());
+        for (auto& sheet : docUserSheets) {
+            auto& contents = sheet->contents();
+            if (!contents.isContentExtensionDisplayNoneSheet() || !contents.importRules().isEmpty() || !contents.layerRulesBeforeImportRules().isEmpty() || contents.isMutable()) {
+                cacheable = false;
+                break;
+            }
+            unsigned count = contents.ruleCount();
+            // All cached sheets are content-extension display-none sheets (constant display:none !important
+            // declaration). Hash every rule selector text in order; never cache arbitrary user stylesheets.
+            uint64_t h = count;
+            if (count > 2048) {
+                cacheable = false;
+                break;
+            }
+            if (count > 0) {
+                if (auto cachedHash = contents.contentExtensionSelectorHash())
+                    h = *cachedHash;
+                else {
+                    const auto& rules = contents.childRules();
+                    for (const auto& rule : rules) {
+                        if (rule->type() == StyleRuleType::Style)
+                            h = (h * 1315423911ULL) ^ downcast<StyleRule>(rule.get()).selectorList().selectorsText().hash();
+                        else {
+                            cacheable = false;
+                            break;
+                        }
+                    }
+                    if (!cacheable)
+                        break;
+                    contents.setContentExtensionSelectorHash(h);
+                }
+                sheetPointers.append(nullptr);
+            } else {
+                const auto& rules = contents.childRules();
+                if (rules.size() != 1 || rules[0]->type() != StyleRuleType::Style) {
+                    cacheable = false;
+                    break;
+                }
+                sheetPointers.append(&contents);
+            }
+            ruleCounts.append(count);
+            textHashes.append(h);
+        }
+    }
+
+    if (cacheable) {
+        for (auto& entry : userRuleSetCache()) {
+            if (entry.sheetPointers == sheetPointers && entry.ruleCounts == ruleCounts && entry.textHashes == textHashes) {
+                m_userStyle = entry.ruleSet.copyRef();
+                return;
+            }
+        }
+    }
 
     auto userStyle = RuleSet::create();
 
@@ -145,7 +232,19 @@ void ScopeRuleSets::initializeUserStyle()
 #else
     collectRulesFromUserStyleSheets(extensionStyleSheets->injectedUserStyleSheets(), userStyle, mediaQueryEvaluator);
 #endif
-    collectRulesFromUserStyleSheets(extensionStyleSheets->documentUserStyleSheets(), userStyle, mediaQueryEvaluator);
+    collectRulesFromUserStyleSheets(docUserSheets, userStyle, mediaQueryEvaluator);
+
+    if (cacheable
+        && userStyle->ruleCount() > 0
+        && userStyle->pageRules().isEmpty()
+        && !userStyle->hasViewportDependentMediaQueries()
+        && !userStyle->hasContainerQueries()
+        && !userStyle->hasScopeRules()) {
+        auto& cache = userRuleSetCache();
+        if (cache.size() >= 4)
+            cache.removeAt(0);
+        cache.append(CachedUserRuleSetEntry { WTF::move(sheetPointers), WTF::move(ruleCounts), WTF::move(textHashes), userStyle.copyRef() });
+    }
 
     if (userStyle->ruleCount() > 0 || userStyle->pageRules().size() > 0)
         m_userStyle = WTF::move(userStyle);

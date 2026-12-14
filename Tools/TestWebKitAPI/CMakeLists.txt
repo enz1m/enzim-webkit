@@ -290,6 +290,7 @@ if (ENABLE_WEBCORE)
         Tests/WebCore/DisplayListRecorderTests.cpp
         Tests/WebCore/DisplayRefreshMonitorManager.cpp
         Tests/WebCore/DocumentOrder.cpp
+        Tests/WebCore/UserStyleSheetRuleSetCache.cpp
         Tests/WebCore/FidoHidMessageTest.cpp
         Tests/WebCore/FileMonitor.cpp
         Tests/WebCore/FlexLineBreakerTests.cpp

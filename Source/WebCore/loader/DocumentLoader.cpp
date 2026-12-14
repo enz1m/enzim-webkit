@@ -1481,10 +1481,8 @@ void DocumentLoader::commitData(const SharedBuffer& data)
         CheckedRef extensionStyleSheets = protect(m_frame->document())->extensionStyleSheets();
         for (auto& pendingStyleSheet : m_pendingNamedContentExtensionStyleSheets)
             extensionStyleSheets->maybeAddContentExtensionSheet(pendingStyleSheet.key, Ref { pendingStyleSheet.value });
-        for (auto& pendingSelectorEntry : m_pendingContentExtensionDisplayNoneSelectors) {
-            for (const auto& pendingSelector : pendingSelectorEntry.value)
-                extensionStyleSheets->addDisplayNoneSelector(pendingSelectorEntry.key, pendingSelector.first, pendingSelector.second);
-        }
+        for (auto& pendingSelectorEntry : m_pendingContentExtensionDisplayNoneSelectors)
+            extensionStyleSheets->addDisplayNoneSelectors(pendingSelectorEntry.key, pendingSelectorEntry.value);
         m_pendingNamedContentExtensionStyleSheets.clear();
         m_pendingContentExtensionDisplayNoneSelectors.clear();
     }

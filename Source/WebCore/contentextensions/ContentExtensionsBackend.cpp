@@ -48,6 +48,7 @@
 #include "ScriptController.h"
 #include "ScriptSourceCode.h"
 #include "Settings.h"
+#include "StyleScopeRuleSets.h"
 #include "UserContentController.h"
 #include <ranges>
 #include <wtf/NeverDestroyed.h>
@@ -96,11 +97,13 @@ void ContentExtensionsBackend::addContentExtension(const String& identifier, Ref
 void ContentExtensionsBackend::removeContentExtension(const String& identifier)
 {
     m_contentExtensions.remove(identifier);
+    Style::ScopeRuleSets::clearUserRuleSetCache();
 }
 
 void ContentExtensionsBackend::removeAllContentExtensions()
 {
     m_contentExtensions.clear();
+    Style::ScopeRuleSets::clearUserRuleSetCache();
 }
 
 auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension& contentExtension, const String& urlString, const ResourceLoadInfo& resourceLoadInfo, ResourceFlags flags) const -> ActionsFromContentRuleList

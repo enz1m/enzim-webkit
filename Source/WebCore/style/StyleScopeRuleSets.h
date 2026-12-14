@@ -91,6 +91,7 @@ public:
     RuleSet* LEGACY_NODELETE dynamicViewTransitionsStyle() const;
     RuleSet& authorStyle() const { return *m_authorStyle; }
     RuleSet* userStyle() const;
+    static void clearUserRuleSetCache();
     RuleSet* styleForDeclarationOrigin(DeclarationOrigin);
 
     const RuleFeatureSet& features() const LIFETIME_BOUND;

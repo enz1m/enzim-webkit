@@ -159,6 +159,7 @@ bool StyleSheetContents::isCacheableWithNoBaseURLDependency() const
 
 void StyleSheetContents::parserAppendRule(Ref<StyleRuleBase>&& rule)
 {
+    m_contentExtensionSelectorHash = std::nullopt;
     ASSERT(!rule->isCharsetRule());
 
     if (RefPtr layerRule = dynamicDowncast<StyleRuleLayer>(rule); layerRule && m_importRules.isEmpty() && m_childRules.isEmpty() && m_namespaceRules.isEmpty()) {
@@ -242,6 +243,7 @@ void StyleSheetContents::clearCharsetRule()
 
 void StyleSheetContents::clearRules()
 {
+    m_contentExtensionSelectorHash = std::nullopt;
     for (unsigned i = 0; i < m_importRules.size(); ++i) {
         ASSERT(m_importRules.at(i)->parentStyleSheet() == this);
         m_importRules[i]->clearParentStyleSheet();
@@ -433,6 +435,7 @@ bool StyleSheetContents::parseAuthorStyleSheet(const CachedCSSStyleSheet& cached
 
 bool StyleSheetContents::parseString(const String& sheetText)
 {
+    m_contentExtensionSelectorHash = std::nullopt;
     CSSParser::parseStyleSheet(sheetText, parserContext(), *this);
     return true;
 }

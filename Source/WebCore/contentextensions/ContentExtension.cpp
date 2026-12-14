@@ -112,6 +112,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
 
     Ref styleSheet = StyleSheetContents::create(contentExtensionCSSParserContext());
     styleSheet->setIsUserStyleSheet(true);
+    styleSheet->setIsContentExtensionDisplayNoneSheet(true);
     if (styleSheet->parseString(css.toString()))
         lazyInitialize(m_globalDisplayNoneStyleSheet, WTF::move(styleSheet));
 
