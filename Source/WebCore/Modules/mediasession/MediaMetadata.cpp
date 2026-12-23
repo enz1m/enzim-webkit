@@ -259,6 +259,8 @@ void MediaMetadata::refreshArtworkImage()
     tryNextArtworkImage(0, WTF::move(artworks));
 }
 
+static constexpr uint64_t maximumArtworkArea = 32'000'000;
+
 void MediaMetadata::tryNextArtworkImage(uint32_t index, Vector<Pair>&& artworks)
 {
     RefPtr session = m_session.get();
@@ -275,12 +277,14 @@ void MediaMetadata::tryNextArtworkImage(uint32_t index, Vector<Pair>&& artworks)
         if (!strongThis)
             return;
         auto concreteObjectSize = image ? MediaSessionArtworkSizing { }.resolve(image->naturalDimensions()) : ConcreteObjectSize::zero();
-        if (image && image->data() && !concreteObjectSize.isEmpty()) {
+        // The size comes from the picture's header, so an oversized one is never decoded.
+        bool isOversized = flooredIntSize(concreteObjectSize.size()).unclampedArea() > maximumArtworkArea;
+        if (image && image->data() && !concreteObjectSize.isEmpty() && !isOversized) {
             auto size = flooredIntSize(concreteObjectSize.size());
             float imageScore = imageDimensionsScore(size);
             auto& currentArtwork = strongThis->m_artworkImage;
             auto artworkSize = currentArtwork ? currentArtwork->concreteObjectSize.size() : FloatSize { };
-            if (!index || (currentArtwork && (imageDimensionsScore(flooredIntSize(artworkSize)) < imageScore))) {
+            if (!currentArtwork || imageDimensionsScore(flooredIntSize(artworkSize)) < imageScore) {
                 strongThis->m_artworkImageSrc = artworkImageSrc;
                 strongThis->setArtworkImage(SizedImage { Ref { *image }, concreteObjectSize });
                 strongThis->metadataUpdated();

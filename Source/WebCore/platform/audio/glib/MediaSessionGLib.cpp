@@ -22,6 +22,9 @@
 #if USE(GLIB) && ENABLE(MEDIA_SESSION)
 
 #include "ApplicationGLib.h"
+#include "GraphicsContext.h"
+#include "ImageBuffer.h"
+#include "ImageUtilities.h"
 #include "MediaSessionManagerGLib.h"
 #include <gio/gio.h>
 #include <wtf/SortedArrayMap.h>
@@ -37,6 +40,31 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(MediaSessionGLib);
 #define DBUS_MPRIS_OBJECT_PATH "/org/mpris/MediaPlayer2"
 #define DBUS_MPRIS_PLAYER_INTERFACE "org.mpris.MediaPlayer2.Player"
 #define DBUS_MPRIS_TRACK_PATH "/org/mpris/MediaPlayer2/webkit"
+
+static constexpr float maximumArtworkSide = 512;
+static constexpr unsigned maximumArtworkURLLength = 1 * MB;
+static constexpr double maximumPositionDrift = 1;
+
+// The desktop never loads web addresses for a player, so it gets the picture itself.
+static String artworkDataURL(const NativeImage& image)
+{
+    FloatSize imageSize { image.size() };
+    if (imageSize.isEmpty())
+        return { };
+
+    auto size = imageSize;
+    size.scale(std::min(1.f, maximumArtworkSide / std::max(size.width(), size.height())));
+    size = FloatSize { expandedIntSize(size) };
+
+    RefPtr buffer = ImageBuffer::create(size, RenderingMode::Unaccelerated, RenderingPurpose::Unspecified, 1, ColorSpace::SRGB(), PixelFormat::BGRA8);
+    if (!buffer)
+        return { };
+    buffer->context().fillRect({ { }, size }, Color::white);
+    buffer->context().drawNativeImage(image, { { }, size }, { { }, imageSize }, { InterpolationQuality::High });
+
+    auto url = encodeDataURL(WTF::move(buffer), "image/jpeg"_s, 0.85);
+    return url.length() <= maximumArtworkURLLength ? url : String { };
+}
 
 static std::optional<PlatformMediaSession::RemoteControlCommandType> getCommand(const char* name)
 {
@@ -269,6 +297,8 @@ void MediaSessionGLib::unregisterMprisSession()
         g_bus_unown_name(m_ownerId);
         m_ownerId = 0;
     }
+    m_sentMetadata = nullptr;
+    m_sentCanSeek = std::nullopt;
 
     // This session will only be eligible again once it is set to the primary session.
     setMprisRegistrationEligibility(MprisRegistrationEligiblilty::NotEligible);
@@ -286,19 +316,61 @@ void MediaSessionGLib::emitPositionChanged(double time)
     int64_t position = time * 1000000;
     if (!g_dbus_connection_emit_signal(m_connection.get(), nullptr, DBUS_MPRIS_OBJECT_PATH, DBUS_MPRIS_PLAYER_INTERFACE, "Seeked", g_variant_new("(x)", position), &error.outPtr()))
         g_warning("Failed to emit MPRIS Seeked signal: %s", error->message);
+    m_sentPosition = time;
+    m_sentPositionTime = MonotonicTime::now();
 }
 
 void MediaSessionGLib::updateNowPlaying(NowPlayingInfo& nowPlayingInfo)
 {
-    if (!m_connection)
+    if (!m_connection || !ensureMprisSessionRegistered())
         return;
+
+    GRefPtr metadata = getMetadataAsGVariant(nowPlayingInfo);
+    bool metadataChanged = !m_sentMetadata || !g_variant_equal(metadata.get(), m_sentMetadata.get());
+    bool canSeekChanged = m_sentCanSeek != nowPlayingInfo.supportsSeeking;
+
+    // Listeners count on from the last position they read, at normal speed while playing.
+    auto now = MonotonicTime::now();
+    double expectedPosition = m_sentPosition + (m_sentPlaying ? (now - m_sentPositionTime).seconds() : 0);
+    bool playingChanged = m_sentPlaying != nowPlayingInfo.isPlaying;
+    m_sentPlaying = nowPlayingInfo.isPlaying;
+    if (!metadataChanged && !canSeekChanged) {
+        if (std::abs(nowPlayingInfo.currentTime - expectedPosition) > maximumPositionDrift)
+            emitPositionChanged(nowPlayingInfo.currentTime);
+        else if (playingChanged) {
+            m_sentPosition = nowPlayingInfo.currentTime;
+            m_sentPositionTime = now;
+        }
+        return;
+    }
+
+    m_sentPosition = nowPlayingInfo.currentTime;
+    m_sentPositionTime = now;
+    m_sentCanSeek = nowPlayingInfo.supportsSeeking;
 
     GVariantBuilder propertiesBuilder;
     g_variant_builder_init(&propertiesBuilder, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&propertiesBuilder, "{sv}", "Metadata", getMetadataAsGVariant(nowPlayingInfo));
+    if (metadataChanged) {
+        g_variant_builder_add(&propertiesBuilder, "{sv}", "Metadata", metadata.get());
+        m_sentMetadata = WTF::move(metadata);
+    }
+    if (canSeekChanged)
+        g_variant_builder_add(&propertiesBuilder, "{sv}", "CanSeek", g_variant_new_boolean(nowPlayingInfo.supportsSeeking));
     GRefPtr properties = g_variant_new("(sa{sv}as)", DBUS_MPRIS_PLAYER_INTERFACE, &propertiesBuilder, nullptr);
     emitPropertiesChanged(WTF::move(properties));
     g_variant_builder_clear(&propertiesBuilder);
+}
+
+String MediaSessionGLib::artworkURL(const std::optional<NowPlayingInfoArtwork>& artwork)
+{
+    if (!artwork || !artwork->image) {
+        m_artworkSource = { };
+        m_artworkURL = { };
+    } else if (m_artworkSource != artwork->src) {
+        m_artworkSource = artwork->src;
+        m_artworkURL = artworkDataURL(*artwork->image);
+    }
+    return m_artworkURL;
 }
 
 GVariant* MediaSessionGLib::getMetadataAsGVariant(std::optional<NowPlayingInfo> info)
@@ -316,8 +388,8 @@ GVariant* MediaSessionGLib::getMetadataAsGVariant(std::optional<NowPlayingInfo> 
     g_variant_builder_add(&builder, "{sv}", "mpris:length", g_variant_new_int64(info->duration * 1000000));
     g_variant_builder_add(&builder, "{sv}", "xesam:title", gVariantNewString(info->metadata.title.utf8()));
     g_variant_builder_add(&builder, "{sv}", "xesam:album", gVariantNewString(info->metadata.album.utf8()));
-    if (info->metadata.artwork)
-        g_variant_builder_add(&builder, "{sv}", "mpris:artUrl", gVariantNewString(info->metadata.artwork->src.utf8()));
+    if (auto artwork = artworkURL(info->metadata.artwork); !artwork.isEmpty())
+        g_variant_builder_add(&builder, "{sv}", "mpris:artUrl", gVariantNewString(artwork.utf8()));
 
     GVariantBuilder artistBuilder;
     g_variant_builder_init(&artistBuilder, G_VARIANT_TYPE("as"));

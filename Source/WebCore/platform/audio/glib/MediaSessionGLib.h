@@ -23,6 +23,7 @@
 
 #include "MediaSessionIdentifier.h"
 #include "PlatformMediaSession.h"
+#include <wtf/MonotonicTime.h>
 #include <wtf/TZoneMalloc.h>
 #include <wtf/glib/GRefPtr.h>
 
@@ -63,6 +64,7 @@ public:
 private:
     void emitPropertiesChanged(GRefPtr<GVariant>&&);
     std::optional<NowPlayingInfo> nowPlayingInfo();
+    String artworkURL(const std::optional<NowPlayingInfoArtwork>&);
     bool ensureMprisSessionRegistered();
 
     MediaSessionIdentifier m_identifier;
@@ -70,6 +72,13 @@ private:
     GRefPtr<GDBusConnection> m_connection;
     MprisRegistrationEligiblilty m_registrationEligibility { MprisRegistrationEligiblilty::NotEligible };
     String m_instanceId;
+    String m_artworkSource;
+    String m_artworkURL;
+    GRefPtr<GVariant> m_sentMetadata;
+    std::optional<bool> m_sentCanSeek;
+    bool m_sentPlaying { false };
+    double m_sentPosition { 0 };
+    MonotonicTime m_sentPositionTime;
     unsigned m_ownerId { 0 };
     unsigned m_rootRegistrationId { 0 };
     unsigned m_playerRegistrationId { 0 };
