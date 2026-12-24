@@ -29,14 +29,23 @@
 #if USE(GSTREAMER)
 #include "GStreamerTest.h"
 
+#include "Helpers/WebCoreTestUtilities.h"
 #include <WebCore/GStreamerCodecUtilities.h>
 #include <WebCore/GStreamerCommon.h>
 #include <WebCore/GUniquePtrGStreamer.h>
 #include <WebCore/IntSize.h>
+#if USE(GSTREAMER_GL)
+#include <WebCore/PlatformDisplay.h>
+#endif
 #include <WebCore/PlatformVideoColorSpace.h>
 #include <wtf/URL.h>
 #include <wtf/glib/GMallocString.h>
 #include <wtf/text/MakeString.h>
+#if USE(GSTREAMER_GL)
+#include <array>
+#include <barrier>
+#include <thread>
+#endif
 
 using namespace WebCore;
 
@@ -96,6 +105,19 @@ TEST_F(GStreamerTest, gstStructureGetters)
     ASSERT_TRUE(gst_structure_is_equal(structList.at(0), s1.get()));
     ASSERT_TRUE(gst_structure_is_equal(structList.at(1), s2.get()));
     ASSERT_EQ(structList.size(), 2);
+}
+
+TEST_F(GStreamerTest, findInnermostSink)
+{
+    GRefPtr<GstElement> outerBin = gst_bin_new(nullptr);
+    GstElement* innerBin = gst_bin_new(nullptr);
+    GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+    gst_bin_add(GST_BIN_CAST(innerBin), sink);
+    gst_bin_add(GST_BIN_CAST(outerBin.get()), innerBin);
+    ASSERT_EQ(gstElementFindInnermostSink(outerBin.get()).get(), sink);
+
+    GRefPtr<GstElement> emptyBin = gst_bin_new(nullptr);
+    ASSERT_EQ(gstElementFindInnermostSink(emptyBin.get()).get(), emptyBin.get());
 }
 
 TEST_F(GStreamerTest, gstStructureJSONSerializing)
@@ -265,6 +287,20 @@ TEST_F(GStreamerTest, displayAspectRatioCalculation)
 #undef TEST_DAR_CALCULATION
 }
 
+TEST_F(GStreamerTest, variableFrameRateFromCaps)
+{
+    // The color space lookup initializes GStreamer, which expects the WebProcess.
+    ScopedSetAuxiliaryProcessTypeForTesting processType { WTF::AuxiliaryProcessType::WebContent };
+    GRefPtr<GstCaps> caps = adoptGRef(gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", "width", G_TYPE_INT, 320, "height", G_TYPE_INT, 240, "framerate", GST_TYPE_FRACTION, 0, 1, nullptr));
+    IntSize size;
+    GstVideoFormat format = GST_VIDEO_FORMAT_UNKNOWN;
+    int parN = 0, parD = 0, stride = 0;
+    double frameRate = 42;
+    PlatformVideoColorSpace colorSpace { };
+    ASSERT_TRUE(getVideoSizeAndFormatFromCaps(caps.get(), size, format, parN, parD, stride, frameRate, colorSpace));
+    EXPECT_EQ(frameRate, 0);
+}
+
 TEST_F(GStreamerTest, protocolValidation)
 {
     // Test protocols allowed by default
@@ -356,6 +392,40 @@ TEST_F(GStreamerTest, protocolValidationEnvironmentVariable)
 
     g_unsetenv("WEBKIT_GST_ALLOWED_URI_PROTOCOLS");
 }
+
+#if USE(GSTREAMER_GL)
+TEST_F(GStreamerTest, concurrentGLContextInitialization)
+{
+    auto& display = PlatformDisplay::sharedDisplay();
+    ASSERT_NE(display.sharingGLContext(), nullptr);
+
+    for (unsigned iteration = 0; iteration < 16; ++iteration) {
+        display.clearGStreamerGLState();
+        constexpr unsigned threadCount = 8;
+        std::barrier start(threadCount);
+        std::array<GstGLDisplay*, threadCount> displays { };
+        std::array<GstGLContext*, threadCount> contexts { };
+        std::array<std::thread, threadCount> threads;
+        for (unsigned index = 0; index < threadCount; ++index) {
+            threads[index] = std::thread([&, index] {
+                start.arrive_and_wait();
+                displays[index] = display.gstGLDisplay();
+                contexts[index] = display.gstGLContext();
+            });
+        }
+        for (auto& thread : threads)
+            thread.join();
+        ASSERT_NE(displays[0], nullptr);
+        ASSERT_NE(contexts[0], nullptr);
+        for (unsigned index = 1; index < threadCount; ++index) {
+            EXPECT_EQ(displays[index], displays[0]);
+            EXPECT_EQ(contexts[index], contexts[0]);
+        }
+    }
+    display.clearGStreamerGLState();
+}
+#endif
+
 } // namespace TestWebKitAPI
 
 #endif // USE(GSTREAMER)

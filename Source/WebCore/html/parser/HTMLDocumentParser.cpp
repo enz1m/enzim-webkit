@@ -43,6 +43,7 @@
 #include "CustomElementRegistry.h"
 #include "DocumentFragment.h"
 #include "DocumentLoader.h"
+#include "DocumentPage.h"
 #include "EventLoop.h"
 #include "FrameDestructionObserverInlines.h"
 #include "HTMLBodyElement.h"

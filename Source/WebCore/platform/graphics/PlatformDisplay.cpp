@@ -111,7 +111,10 @@ PlatformDisplay::~PlatformDisplay() = default;
 void PlatformDisplay::terminateEGLDisplay()
 {
 #if ENABLE(VIDEO) && USE(GSTREAMER_GL)
-    m_gstGLDisplay = nullptr;
+    {
+        Locker locker { m_gstGLStateLock };
+        m_gstGLDisplay = nullptr;
+    }
 #endif
     m_eglDisplay->terminate();
 }
@@ -129,7 +132,10 @@ void PlatformDisplay::clearGLContexts()
     clearSkiaGLContext();
 #endif
 #if ENABLE(VIDEO) && USE(GSTREAMER_GL)
-    m_gstGLContext = nullptr;
+    {
+        Locker locker { m_gstGLStateLock };
+        m_gstGLContext = nullptr;
+    }
 #endif
     m_sharingGLContext = nullptr;
 }

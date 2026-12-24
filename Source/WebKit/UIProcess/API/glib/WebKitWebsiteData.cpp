@@ -270,6 +270,6 @@ extern "C" WEBKIT_API gchar** webkit_website_data_enzui_copy_origins(WebKitWebsi
     auto** result = g_new0(gchar*, data->record.origins.size() + 1);
     size_t index = 0;
     for (const auto& origin : data->record.origins)
-        result[index++] = gStrdup(origin.toString().utf8());
+        result[index++] = g_strdup(origin.toString().utf8().legacyCStringPointer());
     return result;
 }

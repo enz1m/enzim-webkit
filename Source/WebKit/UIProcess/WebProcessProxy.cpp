@@ -424,9 +424,9 @@ void WebProcessProxy::forWebPagesWithOrigin(PAL::SessionID sessionID, const Secu
     }
 }
 
-void WebProcessProxy::addAllowedFirstPartyForCookies(const WebCore::RegistrableDomain& domain, LoadedWebArchive loadedWebArchive)
+void WebProcessProxy::addAllowedFirstPartyForCookies(const WebCore::Site& site, LoadedWebArchive loadedWebArchive)
 {
-    m_allowedFirstPartiesForCookies.second.add(domain);
+    m_allowedFirstPartiesForCookies.second.add(site);
     if (loadedWebArchive == LoadedWebArchive::Yes)
         m_allowedFirstPartiesForCookies.first = LoadedWebArchive::Yes;
 }
@@ -3327,6 +3327,7 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType, 
     updateSharedPreferences(store);
     WEBPROCESSPROXY_RELEASE_LOG(Loading, "establishRemoteWorkerContext: Started (workerType=%" PUBLIC_LOG_STRING ")", workerType == RemoteWorkerType::ServiceWorker ? "service" : "shared");
     auto& remoteWorkerInformation = workerType == RemoteWorkerType::ServiceWorker ? m_serviceWorkerInformation : m_sharedWorkerInformation;
+    remoteWorkerInformation->didRequestContext = true;
     sendWithAsyncReply(Messages::WebProcess::EstablishRemoteWorkerContextConnectionToNetworkProcess { workerType, processPool().defaultPageGroup().pageGroupID(), remoteWorkerInformation->remoteWorkerPageProxyID, remoteWorkerInformation->remoteWorkerPageID, store, site, serviceWorkerPageIdentifier, remoteWorkerInformation->initializationData, workerCrossOriginEmbedderPolicy }, [weakThis = WeakPtr { *this }, workerType, completionHandler = WTF::move(completionHandler)]() mutable {
 #if RELEASE_LOG_DISABLED
         UNUSED_PARAM(workerType);
@@ -3339,9 +3340,9 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType, 
 
 void WebProcessProxy::setRemoteWorkerUserAgent(const String& userAgent)
 {
-    if (m_serviceWorkerInformation)
+    if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
         send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent }, 0);
-    if (m_sharedWorkerInformation)
+    if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
         send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent }, 0);
 }
 
@@ -3349,9 +3350,9 @@ void WebProcessProxy::updateRemoteWorkerPreferencesStore(const WebPreferencesSto
 {
     updateSharedPreferences(store);
 
-    if (m_serviceWorkerInformation)
+    if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
         send(Messages::WebSWContextManagerConnection::UpdatePreferencesStore { store }, 0);
-    if (m_sharedWorkerInformation)
+    if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
         send(Messages::WebSharedWorkerContextManagerConnection::UpdatePreferencesStore { store }, 0);
 }
 
@@ -4248,6 +4249,23 @@ void WebProcessProxy::commitOffscreenCanvasPlaceholderFrame(WebCore::RemotePlace
     }
 }
 #endif
+
+WebCore::CertificateInfo WebProcessProxy::certificateInfoForHostAndPort(const String& hostAndPort) const
+{
+    if (!decltype(m_hostAndPortToCertificateInfo)::isValidKey(hostAndPort))
+        return { };
+
+    return m_hostAndPortToCertificateInfo.get(hostAndPort);
+}
+
+void WebProcessProxy::setCertificateInfoForHostAndPort(String&& hostAndPort, WebCore::CertificateInfo&& certificateInfo)
+{
+    if (!decltype(m_hostAndPortToCertificateInfo)::isValidKey(hostAndPort))
+        return;
+
+    // FIXME: This has no corresponding remove call. It is bounded by the number of distinct hosts and ports loaded in this process.
+    m_hostAndPortToCertificateInfo.set(WTF::move(hostAndPort), WTF::move(certificateInfo));
+}
 
 } // namespace WebKit
 

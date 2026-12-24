@@ -2299,7 +2299,8 @@ AccessibilityObject* AccessibilityRenderObject::accessibilityImageMapHitTest(HTM
     if (!associatedImage)
         return nullptr;
 
-    for (const auto& child : associatedImage->unignoredChildren()) {
+    auto childrenCopy = associatedImage->unignoredChildren();
+    for (const auto& child : childrenCopy) {
         if (child->elementRect().contains(point))
             return dynamicDowncast<AccessibilityObject>(child.get());
     }

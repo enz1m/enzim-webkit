@@ -438,6 +438,11 @@ public:
         Vector<RenderLayer*>* m_layerList;
     };
 
+    // A LayerList copy that owns its storage; entries go null when their RenderLayer is destroyed.
+    static constexpr size_t layerListSnapshotInlineCapacity = 16;
+    using LayerListSnapshot = Vector<InlineWeakPtr<RenderLayer>, layerListSnapshotInlineCapacity>;
+    static LayerListSnapshot snapshotLayerList(const LayerList&);
+
     LayerList normalFlowLayers() const
     {
         ASSERT(!m_normalFlowListDirty);
@@ -684,6 +689,8 @@ public:
         RenderLayer* layer { nullptr };
     };
     EnclosingCompositingLayerStatus enclosingCompositingLayerForRepaint(IncludeSelfOrNot = IncludeSelf) const;
+    // Same layer as enclosingCompositingLayerForRepaint().layer, without computing fullRepaintAlreadyScheduled.
+    RenderLayer* enclosingRepaintTargetLayer(IncludeSelfOrNot = IncludeSelf) const;
     // Ancestor compositing layer, excluding this.
     RenderLayer* ancestorCompositingLayer() const { return enclosingCompositingLayer(ExcludeSelf); }
 
@@ -836,6 +843,10 @@ public:
    
     void setStaticInlinePosition(LayoutUnit position) { m_offsetForPosition.setWidth(position); }
     void setStaticBlockPosition(LayoutUnit position) { m_offsetForPosition.setHeight(position); }
+
+    // currentOpacity computes the opacity which takes accelerated animations into account.
+    float currentOpacity() const;
+    inline float opacityForPainting(OptionSet<PaintBehavior>) const;
 
     inline bool isTransformed() const;
     // Note that this transform has the transform-origin baked in.
@@ -1335,6 +1346,7 @@ private:
     void LEGACY_NODELETE dirtyAncestorChainVisibleDescendantStatus();
     
     bool computeHasVisibleContent() const;
+    void updateCompositingForViewportConstrainedLayerWithNoVisibleContent();
 
     bool has3DTransformedDescendant() const { ASSERT(!m_3DTransformedDescendantStatusDirty); return m_has3DTransformedDescendant; }
     bool has3DTransformedAncestor() const { return m_has3DTransformedAncestor; }

@@ -1225,7 +1225,7 @@ void GraphicsContextSkia::beginRecording(RecordingMode recordingMode, const sk_s
             ASSERT(threadSafeGrContext);
 #endif
             m_threadSafeGrContext = threadSafeGrContext;
-            m_atlasLayoutBuilder = makeUnique<SkiaImageAtlasLayoutBuilder>();
+            m_atlasLayoutBuilder = makeUnique<SkiaImageAtlasLayoutBuilder>(PlatformDisplay::sharedDisplay().skiaGrContext()->maxTextureSize());
         } else
             ASSERT(!m_atlasLayoutBuilder);
         break;

@@ -330,15 +330,7 @@ bool MediaPlayerPrivateGStreamerMSE::doSeek(const SeekTarget& target, float rate
         if (player && !hasVideo() && m_audioSink) {
             gboolean audioSinkPerformsAsyncStateChanges = true;
 
-            GRefPtr<GstElement> sink = m_audioSink;
-            while (GST_IS_BIN(sink.get())) {
-                GUniquePtr<GstIterator> iter(gst_bin_iterate_sinks(GST_BIN_CAST(sink.get())));
-                GValue value = G_VALUE_INIT;
-                auto result = gst_iterator_next(iter.get(), &value);
-                ASSERT_UNUSED(result, result == GST_ITERATOR_OK);
-                sink = GST_ELEMENT(g_value_get_object(&value));
-                g_value_unset(&value);
-            }
+            auto sink = gstElementFindInnermostSink(m_audioSink.get());
             if (gstObjectHasProperty(sink.get(), "async"))
                 g_object_get(sink.get(), "async", &audioSinkPerformsAsyncStateChanges, nullptr);
             if (!audioSinkPerformsAsyncStateChanges) {
@@ -462,7 +454,11 @@ void MediaPlayerPrivateGStreamerMSE::didPreroll()
 
 void MediaPlayerPrivateGStreamerMSE::didEnd()
 {
+    bool wasSeeking = m_isSeeking;
     MediaPlayerPrivateGStreamer::didEnd();
+    // A seek sent just before EOS, or the loop seek sent from within didEnd(), still needs this pipeline.
+    if (wasSeeking || m_isSeeking)
+        return;
     tearDown(false);
 }
 

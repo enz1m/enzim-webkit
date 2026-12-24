@@ -369,7 +369,8 @@ LayoutRect AccessibilityNodeObject::boundingBoxRect() const
 {
     if (hasDisplayContents()) {
         LayoutRect contentsRect;
-        for (const auto& child : const_cast<AccessibilityNodeObject*>(this)->unignoredChildren())
+        auto childrenCopy = const_cast<AccessibilityNodeObject*>(this)->unignoredChildren();
+        for (const auto& child : childrenCopy)
             contentsRect.unite(child->elementRect());
 
         if (!contentsRect.isEmpty())
@@ -2148,7 +2149,8 @@ AXCoreObject::AccessibilityChildrenVector AccessibilityNodeObject::cells()
     // row * columns may not be exactly correct when considering things
     // like rowspan / colspan, but it should be close enough.
     cells.reserveInitialCapacity(rareData->rowCount() * rareData->columnCount());
-    for (const auto& row : rareData->tableRows())
+    auto tableRows = rareData->tableRows();
+    for (const auto& row : tableRows)
         cells.appendVector(row->unignoredChildren());
     return cells;
 }
@@ -2207,9 +2209,11 @@ void AccessibilityNodeObject::updateRowDescendantRoles()
     if (!rareData)
         return;
 
-    for (const auto& row : rareData->tableRows()) {
+    auto tableRows = rareData->tableRows();
+    for (const auto& row : tableRows) {
         downcast<AccessibilityObject>(row.get()).updateRole();
-        for (const auto& cell : row->unignoredChildren())
+        auto rowChildren = row->unignoredChildren();
+        for (const auto& cell : rowChildren)
             downcast<AccessibilityObject>(cell.get()).updateRole();
     }
 }
@@ -2467,7 +2471,9 @@ unsigned AccessibilityNodeObject::computeCellSlots()
         growDownwardsCells();
 
         // Step 4: If the tr element being processed has no td or th element children, then increase ycurrent by 1, abort this set of steps, and return to the algorithm above.
-        for (const auto& child : row->unignoredChildren()) {
+        // Iterate a copy, since the cell accessors below can cause the row's children to be cleared.
+        auto childrenCopy = row->unignoredChildren();
+        for (const auto& child : childrenCopy) {
             RefPtr currentCell = dynamicDowncast<AccessibilityRenderObject>(child.get());
             if (!currentCell || !currentCell->isTableCell())
                 continue;
@@ -2562,7 +2568,9 @@ unsigned AccessibilityNodeObject::computeCellSlots()
     std::function<void(AXCoreObject&)> processRowDescendingIfNeeded = [&] (AXCoreObject& axObject) {
         // Descend past anonymous renderers and non-rows.
         if (needsToDescend(axObject)) {
-            for (const auto& child : axObject.unignoredChildren())
+            // Iterate a copy, since processing descendants can cause axObject's children to be cleared.
+            auto childrenCopy = axObject.unignoredChildren();
+            for (const auto& child : childrenCopy)
                 processRowDescendingIfNeeded(child.get());
         } else if (axObject.isTableRow())
             processRow(dynamicDowncast<AccessibilityRenderObject>(axObject));
@@ -2600,7 +2608,9 @@ unsigned AccessibilityNodeObject::computeCellSlots()
             }
         } else if (RefPtr sectionAxObject = cache->getOrCreate(sectionElement)) {
             ASSERT_WITH_MESSAGE(is<HTMLTableSectionElement>(sectionElement) || hasRole(sectionElement, "rowgroup"_s), "processRowGroup should only be called with native table section elements, or role=rowgroup elements");
-            for (const auto& child : sectionAxObject->unignoredChildren())
+            // Iterate a copy, since processing descendants can cause the section's children to be cleared.
+            auto childrenCopy = sectionAxObject->unignoredChildren();
+            for (const auto& child : childrenCopy)
                 processRowDescendingIfNeeded(child.get());
         }
         // Step 3: If yheight > ystart, then let all the last rows in the table from y=ystart to y=yheight-1
@@ -2657,7 +2667,10 @@ unsigned AccessibilityNodeObject::computeCellSlots()
             if (isAriaTable()) {
                 // We are forgiving with ARIA grid markup, descending past disallowed elements to build the grid structure (this is not specified, but consistent with other browsers).
                 if (RefPtr axObject = cache->getOrCreate(node); axObject && needsToDescend(*axObject)) {
-                    for (const auto& child : axObject->childrenIncludingIgnored())
+                    // Iterate a copy, since processing descendants can cause axObject's children to be cleared
+                    // (e.g. a descendant that aria-owns axObject re-inserting it via insertChild()).
+                    auto childrenCopy = axObject->childrenIncludingIgnored();
+                    for (const auto& child : childrenCopy)
                         processTableDescendant(protect(child->node()));
                 }
             }
@@ -3309,7 +3322,8 @@ String AccessibilityNodeObject::textAsLabelFor(const AccessibilityObject& labele
 
     if (isNativeLabel()) {
         StringBuilder builder;
-        for (const auto& child : const_cast<AccessibilityNodeObject*>(this)->unignoredChildren()) {
+        auto childrenCopy = const_cast<AccessibilityNodeObject*>(this)->unignoredChildren();
+        for (const auto& child : childrenCopy) {
             if (child.ptr() == &labeledObject)
                 continue;
 
@@ -4404,7 +4418,8 @@ String AccessibilityNodeObject::stringValue() const
     }
 
     if (isComboBox()) {
-        for (const auto& child : const_cast<AccessibilityNodeObject*>(this)->unignoredChildren()) {
+        auto childrenCopy = const_cast<AccessibilityNodeObject*>(this)->unignoredChildren();
+        for (const auto& child : childrenCopy) {
             if (!child->isListBox())
                 continue;
 
@@ -4504,7 +4519,8 @@ static String accessibleNameForNode(Node& node, Node* labelledbyNode, DescendInt
         if (axObject->isListBox())
             selectedChildren = axObject->selectedChildren();
         else if (axObject->isComboBox()) {
-            for (const auto& child : axObject->unignoredChildren()) {
+            auto childrenCopy = axObject->unignoredChildren();
+            for (const auto& child : childrenCopy) {
                 if (child->isListBox()) {
                     selectedChildren = child->selectedChildren();
                     break;

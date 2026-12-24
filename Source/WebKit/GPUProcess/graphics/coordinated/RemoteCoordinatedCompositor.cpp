@@ -58,6 +58,7 @@
 #include <WebCore/SkiaCompositingLayer.h>
 #include <WebCore/SkiaRecordingResult.h>
 #include <wtf/FastMalloc.h>
+#include <wtf/MemoryPressureHandler.h>
 #if ENABLE(MEMORY_SAMPLER) && defined(__GLIBC__)
 #include <malloc.h>
 #endif

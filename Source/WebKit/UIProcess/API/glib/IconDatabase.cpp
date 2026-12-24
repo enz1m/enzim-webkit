@@ -25,6 +25,7 @@
 #include <WebCore/Image.h>
 #include <WebCore/SQLiteTransaction.h>
 #include <WebCore/SharedBuffer.h>
+#include <wtf/CrossThreadCopier.h>
 #include <wtf/FileSystem.h>
 #include <wtf/RunLoop.h>
 #include <wtf/glib/RunLoopSourcePriority.h>
@@ -110,8 +111,9 @@ IconDatabase::~IconDatabase()
     ASSERT(isMainRunLoop());
 
     m_workQueue->dispatchSync([&] {
+        // The prune timer belongs to the work queue's run loop, so destroy it here even if the database is closed.
+        m_pruneTimer = nullptr;
         if (m_db->isOpen()) {
-            m_pruneTimer = nullptr;
             clearStatements();
             m_db->close();
         }
@@ -208,6 +210,16 @@ void IconDatabase::populatePageURLToIconURLsMap()
     startPruneTimer();
 }
 
+void IconDatabase::addIconURLForPageURL(const String& iconURL, const String& pageURL)
+{
+    Locker locker { m_pageURLToIconURLMapLock };
+    auto it = m_pageURLToIconURLMap.find(pageURL);
+    if (it == m_pageURLToIconURLMap.end())
+        it = m_pageURLToIconURLMap.add(crossThreadCopy(pageURL), ListHashSet<String> { }).iterator;
+    if (!it->value.contains(iconURL))
+        it->value.add(crossThreadCopy(iconURL));
+}
+
 void IconDatabase::clearStatements()
 {
     ASSERT(!isMainRunLoop());
@@ -228,7 +240,10 @@ void IconDatabase::clearStatements()
 void IconDatabase::pruneTimerFired()
 {
     ASSERT(!isMainRunLoop());
-    ASSERT(m_db->isOpen());
+
+    // clear() closes the database if it fails to create the tables again.
+    if (!m_db->isOpen())
+        return;
 
     if (!m_pruneIconsStatement) {
         m_pruneIconsStatement = m_db->prepareStatement("DELETE FROM IconInfo WHERE stamp <= (?);"_s);
@@ -480,18 +495,19 @@ void IconDatabase::checkIconURLAndSetPageURLIfNeeded(const String& iconURL, cons
 {
     ASSERT(isMainRunLoop());
 
-    m_workQueue->dispatch([this, protectedThis = protect(*this), iconURL = iconURL.isolatedCopy(), pageURL = pageURL.isolatedCopy(), allowDatabaseWrite, completionHandler = WTF::move(completionHandler)]() mutable {
+    m_workQueue->dispatch([this, protectedThis = protect(*this), iconURL = crossThreadCopy(iconURL), pageURL = crossThreadCopy(pageURL), allowDatabaseWrite, completionHandler = WTF::move(completionHandler)] mutable {
         bool result = false;
         bool changed = false;
         if (m_db->isOpen()) {
             bool canWriteToDatabase = m_allowDatabaseWrite == AllowDatabaseWrite::Yes && allowDatabaseWrite == AllowDatabaseWrite::Yes;
             bool expired = false;
-            ListHashSet<String> cachedIconURLs;
+            bool isCached = false;
             {
                 Locker locker { m_pageURLToIconURLMapLock };
-                cachedIconURLs = m_pageURLToIconURLMap.get(pageURL);
+                if (auto it = m_pageURLToIconURLMap.find(pageURL); it != m_pageURLToIconURLMap.end())
+                    isCached = it->value.contains(iconURL);
             }
-            if (cachedIconURLs.contains(iconURL))
+            if (isCached)
                 result = true;
             else if (auto iconID = iconIDForIconURL(iconURL, expired)) {
                 if (expired && canWriteToDatabase) {
@@ -502,11 +518,7 @@ void IconDatabase::checkIconURLAndSetPageURLIfNeeded(const String& iconURL, cons
                 } else {
                     result = true;
                     if (!canWriteToDatabase || setIconIDForPageURL(iconID.value(), pageURL)) {
-                        Locker locker { m_pageURLToIconURLMapLock };
-                        auto iconURLs = m_pageURLToIconURLMap.ensure(pageURL, []() {
-                            return ListHashSet<String> { };
-                        });
-                        iconURLs.iterator->value.add(iconURL);
+                        addIconURLForPageURL(iconURL, pageURL);
                         changed = true;
                     }
                 }
@@ -519,11 +531,7 @@ void IconDatabase::checkIconURLAndSetPageURLIfNeeded(const String& iconURL, cons
 
                 if (foundInMemoryCache) {
                     result = true;
-                    Locker locker { m_pageURLToIconURLMapLock };
-                    auto iconURLs = m_pageURLToIconURLMap.ensure(pageURL, []() {
-                        return ListHashSet<String> { };
-                    });
-                    iconURLs.iterator->value.add(iconURL);
+                    addIconURLForPageURL(iconURL, pageURL);
                     changed = true;
                 }
             }
@@ -539,22 +547,21 @@ void IconDatabase::loadIconsForPageURL(const String& pageURL, AllowDatabaseWrite
 {
     ASSERT(isMainRunLoop());
 
-    m_workQueue->dispatch([this, protectedThis = protect(*this), pageURL = pageURL.isolatedCopy(), allowDatabaseWrite, timestamp = WallTime::now().secondsSinceEpoch(), completionHandler = WTF::move(completionHandler)]() mutable {
+    m_workQueue->dispatch([this, protectedThis = protect(*this), pageURL = crossThreadCopy(pageURL), allowDatabaseWrite, timestamp = WallTime::now().secondsSinceEpoch(), completionHandler = WTF::move(completionHandler)] mutable {
         ListHashSet<String> iconURLs;
         {
             Locker locker { m_pageURLToIconURLMapLock };
+            if (auto it = m_pageURLToIconURLMap.find(pageURL); it != m_pageURLToIconURLMap.end()) {
 #if PLATFORM(WPE)
-            auto it = m_pageURLToIconURLMap.find(pageURL);
-            if (it != m_pageURLToIconURLMap.end()) {
                 for (const auto& url : it->value) {
                     if (iconURLs.size() == 32)
                         break;
-                    iconURLs.add(url);
+                    iconURLs.add(crossThreadCopy(url));
                 }
-            }
 #else
-            iconURLs = m_pageURLToIconURLMap.get(pageURL);
+                iconURLs = crossThreadCopy(it->value);
 #endif
+            }
         }
 
         Vector<Vector<uint8_t>> iconDatas(iconURLs.size());
@@ -568,7 +575,7 @@ void IconDatabase::loadIconsForPageURL(const String& pageURL, AllowDatabaseWrite
                     Locker locker { m_loadedIconsLock };
                     if (!m_loadedIcons.contains(iconURL)) {
                         iconDatas[iconDataIndex] = this->iconData(iconID.value());
-                        m_loadedIcons.set(iconURL, std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, { }));
+                        m_loadedIcons.add(crossThreadCopy(iconURL), std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, { }));
                     }
                 }
                 bool canWriteToDatabase = m_allowDatabaseWrite == AllowDatabaseWrite::Yes && allowDatabaseWrite == AllowDatabaseWrite::Yes;
@@ -600,7 +607,10 @@ void IconDatabase::loadIconsForPageURL(const String& pageURL, AllowDatabaseWrite
                         return icon;
                     }
 
-                    auto addResult = m_loadedIcons.set(iconURL, std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, MonotonicTime::now()));
+                    if (it == m_loadedIcons.end())
+                        it = m_loadedIcons.add(crossThreadCopy(iconURL), std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, MonotonicTime::now())).iterator;
+                    else
+                        it->value = std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, MonotonicTime::now());
                     if (!iconData.isEmpty()) {
 #if PLATFORM(WPE)
                         if (iconData.size() > 256 * 1024)
@@ -619,10 +629,10 @@ void IconDatabase::loadIconsForPageURL(const String& pageURL, AllowDatabaseWrite
                         if (!nativeImage)
                             return nullptr;
 
-                        addResult.iterator->value.first = nativeImage->platformImage();
+                        it->value.first = nativeImage->platformImage();
                     }
 
-                    auto icon = addResult.iterator->value.first;
+                    auto icon = it->value.first;
                     startClearLoadedIconsTimer();
                     return icon;
                 }();
@@ -641,7 +651,10 @@ ListHashSet<String> IconDatabase::iconURLsForPageURL(const String& pageURL)
     ASSERT(isMainRunLoop());
 
     Locker locker { m_pageURLToIconURLMapLock };
-    return m_pageURLToIconURLMap.get(pageURL);
+    auto it = m_pageURLToIconURLMap.find(pageURL);
+    if (it == m_pageURLToIconURLMap.end())
+        return { };
+    return crossThreadCopy(it->value);
 }
 
 void IconDatabase::setIconForPageURL(const String& iconURL, std::span<const uint8_t> iconData, const String& pageURL, AllowDatabaseWrite allowDatabaseWrite, CompletionHandler<void(bool)>&& completionHandler)
@@ -669,27 +682,27 @@ void IconDatabase::setIconForPageURL(const String& iconURL, std::span<const uint
         bool result = true;
         {
             Locker locker { m_loadedIconsLock };
-            auto addResult = m_loadedIcons.set(iconURL, std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, { }));
+            auto it = m_loadedIcons.find(iconURL);
+            if (it == m_loadedIcons.end())
+                it = m_loadedIcons.add(crossThreadCopy(iconURL), std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, { })).iterator;
+            else
+                it->value = std::make_pair<PlatformImagePtr, MonotonicTime>(nullptr, { });
             if (iconData.size()) {
                 RefPtr<NativeImage> nativeImage;
                 Ref image = BitmapImage::create();
                 if (image->setData(SharedBuffer::create(iconData), true) >= EncodedDataStatus::SizeAvailable && (nativeImage = image->currentNativeImage()))
-                    addResult.iterator->value.first = nativeImage->platformImage();
+                    it->value.first = nativeImage->platformImage();
                 else
                     result = false;
             }
         }
         startClearLoadedIconsTimer();
-        Locker locker { m_pageURLToIconURLMapLock };
-        auto iconURLs = m_pageURLToIconURLMap.ensure(pageURL, []() {
-            return ListHashSet<String> { };
-        });
-        iconURLs.iterator->value.add(iconURL);
+        addIconURLForPageURL(iconURL, pageURL);
         completionHandler(result);
         return;
     }
 
-    m_workQueue->dispatch([this, protectedThis = protect(*this), iconURL = iconURL.isolatedCopy(), iconData = Vector(iconData), pageURL = pageURL.isolatedCopy(), completionHandler = WTF::move(completionHandler)]() mutable {
+    m_workQueue->dispatch([this, protectedThis = protect(*this), iconURL = crossThreadCopy(iconURL), iconData = Vector(iconData), pageURL = crossThreadCopy(pageURL), completionHandler = WTF::move(completionHandler)] mutable {
         bool result = false;
         if (m_db->isOpen()) {
             SQLiteTransaction transaction(m_db);
@@ -702,13 +715,8 @@ void IconDatabase::setIconForPageURL(const String& iconURL, std::span<const uint
 
             if (iconID) {
                 result = true;
-                if (setIconIDForPageURL(iconID.value(), pageURL)) {
-                    Locker locker { m_pageURLToIconURLMapLock };
-                    auto iconURLs = m_pageURLToIconURLMap.ensure(pageURL, []() {
-                        return ListHashSet<String> { };
-                    });
-                    iconURLs.iterator->value.add(iconURL);
-                }
+                if (setIconIDForPageURL(iconID.value(), pageURL))
+                    addIconURLForPageURL(iconURL, pageURL);
             }
 
             transaction.commit();

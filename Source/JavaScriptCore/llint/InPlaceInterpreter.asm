@@ -413,7 +413,7 @@ macro skipLEB128(cursor, scratch)
 end
 
 macro checkStackOverflow(callee, scratch)
-    loadi Wasm::IPIntCallee::m_maxFrameSizeInV128[callee], scratch
+    loadi Wasm::IPIntCallee::m_stackCheckSizeInV128[callee], scratch
     mulp V128ISize, scratch
     subp cfr, scratch, scratch
 
@@ -1200,6 +1200,15 @@ op(wasm_to_js_wrapper_entry, macro()
     call t5, JSEntryPtrTag
 
 .postcall:
+    # A tail call in the callee can return with a different sp. Point sp back at the register
+    # save area, which holds the results below; the outgoing call area under it is dead now.
+    # sp must never point above the save area, even for one instruction, so x86 goes through t2.
+    if ARM64 or ARM64E
+        subp cfr, (WasmToJSScratchSpaceSize + RegisterSpaceScratchSize), sp
+    else
+        subp cfr, (WasmToJSScratchSpaceSize + RegisterSpaceScratchSize), t2
+        move t2, sp
+    end
     storep r0, [sp]
 
     move sp, a0
@@ -1790,7 +1799,7 @@ _enterWebAssemblySuspendingFunction:
     cCall3(_runWebAssemblySuspendingFunction)
     # A non-zero return value is the stack frame to teleport to, skipping the evacuated frames.
     # A zero return means we return normally, typically because an exception was thrown.
-    btiz r0, .enterWebAssemblySuspendingFunction_normal_return
+    btpz r0, .enterWebAssemblySuspendingFunction_normal_return
 
     # Teleport over the evacuated frames by returning from the frame in r0.
     # This is where we need the pushed pointer to the callee saves buffer in vm.topEntryFrame.

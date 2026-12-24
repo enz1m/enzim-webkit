@@ -105,7 +105,7 @@ struct CachedScriptParking {
         script.assertIsOwnerThread();
         if (script.type() != CachedResource::Type::Script || !script.isLoaded() || script.errorOccurred() || script.m_parkedBytes)
             return false;
-        RefPtr data = script.m_data;
+        RefPtr data = script.resourceBuffer();
         if (!data || data->size() < minimumSize || !data->isContiguous())
             return false;
         // A file mapping is not this process's memory to save.
@@ -143,7 +143,7 @@ struct CachedScriptParking {
                 sawRecentRead = true;
                 return;
             }
-            Ref bytes = downcast<SharedBuffer>(*script->m_data);
+            Ref bytes = downcast<SharedBuffer>(*script->resourceBuffer());
             // A script mapped from the disk cache is parked by letting go of its pages. Compressing
             // it would trade pages the system can drop for memory of this process's own.
 #if ENABLE(SHAREABLE_RESOURCE)
@@ -218,7 +218,7 @@ struct CachedScriptParking {
     {
         script.assertIsOwnerThread();
         // Read, replaced or released since the pass began.
-        bool untouched = !script.m_wasReadSinceParkingPass && script.m_data == &bytes && !script.m_parkedBytes;
+        bool untouched = !script.m_wasReadSinceParkingPass && script.resourceBuffer() == &bytes && !script.m_parkedBytes;
         script.releaseOwnerThreadAssertion();
         if (!untouched)
             return false;
@@ -227,7 +227,7 @@ struct CachedScriptParking {
         parked->deflated = WTF::move(deflated);
         Locker locker { script.m_lock };
         script.m_parkedBytes = WTF::move(parked);
-        script.m_data = nullptr;
+        script.setResourceBuffer(nullptr);
         return true;
     }
 
@@ -270,7 +270,7 @@ void CachedScript::unpark()
         WTFLogAlways("WPE_SCRIPT_PARKING read bytesK=%zu", data->size() / KB);
     releaseOwnerThreadAssertion();
     Locker locker { m_lock };
-    m_data = WTF::move(data);
+    setResourceBuffer(WTF::move(data));
     m_parkedBytes = nullptr;
 }
 
@@ -294,13 +294,13 @@ StringView CachedScript::script(ShouldDecodeAsUTF8Only shouldDecodeAsUTF8Only)
     unpark();
     assertIsOwnerThread();
 
-    if (!m_data)
+    if (!resourceBuffer())
         return emptyString();
 
-    if (RefPtr data = m_data; !data->isContiguous())
-        m_data = data->makeContiguous();
+    if (RefPtr data = resourceBuffer(); !data->isContiguous())
+        setResourceBuffer(data->makeContiguous());
 
-    Ref contiguousData = downcast<SharedBuffer>(*m_data);
+    Ref contiguousData = downcast<SharedBuffer>(*resourceBuffer());
     if (m_decodingState == NeverDecoded
         && PAL::TextEncoding(encoding()).isByteBasedEncoding()
         && contiguousData->size()
@@ -355,7 +355,7 @@ StringView CachedScript::script(ShouldDecodeAsUTF8Only shouldDecodeAsUTF8Only)
 void CachedScript::withScriptConcurrently(ShouldDecodeAsUTF8Only shouldDecodeAsUTF8Only, NOESCAPE const ScopedLambda<void(StringView)>& function)
 {
     Locker locker { m_lock };
-    auto data = m_data;
+    auto data = resourceBufferConcurrently();
     // A private copy for this call; only the main thread unparks.
     if (m_parkedBytes)
         data = CachedScriptParking::inflate(*m_parkedBytes);
@@ -418,10 +418,10 @@ void CachedScript::finishLoading(const FragmentedSharedBuffer* data, const Netwo
     m_wasReadSinceParkingPass = true;
     CachedScriptParking::noteScriptToConsider();
     if (data) {
-        m_data = data->makeContiguous();
+        setResourceBuffer(data->makeContiguous());
         setEncodedSize(data->size());
     } else {
-        m_data = nullptr;
+        setResourceBuffer(nullptr);
         setEncodedSize(0);
     }
     CachedResource::finishLoading(data, metrics);

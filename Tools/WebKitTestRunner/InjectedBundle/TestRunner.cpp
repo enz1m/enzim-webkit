@@ -308,6 +308,11 @@ void TestRunner::addUserStyleSheet(JSStringRef source, bool allFrames)
         (allFrames ? kWKInjectInAllFrames : kWKInjectInTopFrameOnly));
 }
 
+void TestRunner::removeAllUserContent()
+{
+    WKBundlePageRemoveAllUserContent(page());
+}
+
 void TestRunner::keepWebHistory()
 {
     InjectedBundle::singleton().postSetAddsVisitedLinks(true);

@@ -289,7 +289,7 @@ private:
 
     GstVideoFrame m_frame;
     GstVideoAlignment m_alignment;
-    std::array<size_t, GST_VIDEO_MAX_PLANES> m_planeSizes { };
+    std::array<size_t, GST_VIDEO_MAX_PLANES> m_planeHeights { };
 #if USE(GSTREAMER_GL)
     bool m_needsCPUSync { false };
 #endif
@@ -306,7 +306,7 @@ public:
     GstAudioBuffer* get();
     GstAudioInfo* info();
 
-    template<typename T> Vector<std::span<T>> samples(size_t offset) const;
+    template<typename T> Vector<Vector<T>> samples(size_t frameOffset) const;
 
     explicit operator bool() const { return m_isValid; }
 
@@ -385,6 +385,9 @@ bool gstObjectHasProperty(GstElement*, ASCIILiteral name);
 bool gstObjectHasProperty(GstPad*, ASCIILiteral name);
 
 bool gstElementMatchesFactoryAndHasProperty(GstElement*, ASCIILiteral factoryNamePattern, ASCIILiteral propertyName);
+
+// Descends into nested bins and returns the sink found there, or the innermost bin when it has no sink.
+GRefPtr<GstElement> gstElementFindInnermostSink(GstElement*);
 
 GRefPtr<GstBuffer> wrapSpanData(const std::span<const uint8_t>&);
 GRefPtr<GstBuffer> wrapSharedBuffer(Ref<SharedBuffer>&&);

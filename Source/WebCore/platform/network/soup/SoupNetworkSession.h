@@ -65,6 +65,7 @@ public:
     static void clearOldSoupCache(const String& cacheDirectory);
 
     void setProxySettings(const SoupNetworkProxySettings&);
+    const SoupNetworkProxySettings& proxySettings() const { return m_proxySettings; }
 
     static void setInitialAcceptLanguages(const UTF8CString&);
     void setAcceptLanguages(const UTF8CString&);

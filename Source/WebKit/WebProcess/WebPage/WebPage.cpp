@@ -5121,6 +5121,10 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
         page->setActivityState(activityState);
     }
 
+#if PLATFORM(GTK) || PLATFORM(WPE)
+    restoreInputMethodStateAfterPageFocus();
+#endif
+
     protect(drawingArea())->activityStateDidChange(changed, activityStateChangeID, WTF::move(callback));
     WebProcess::singleton().pageActivityStateDidChange(m_identifier, changed);
 
@@ -8272,70 +8276,6 @@ bool WebPage::shouldUseCustomContentProviderForResponse(const ResourceResponse& 
     return m_mimeTypesWithCustomContentProviders.contains(mimeType);
 }
 
-#if PLATFORM(GTK) || PLATFORM(WPE)
-
-static RefPtr<LocalFrame> targetFrameForEditing(WebPage& page)
-{
-    RefPtr targetFrame = page.corePage()->focusController().focusedOrMainFrame();
-    if (!targetFrame)
-        return nullptr;
-
-    Editor& editor = targetFrame->editor();
-    if (!editor.canEdit())
-        return nullptr;
-
-    if (editor.hasComposition()) {
-        // We should verify the parent node of this IME composition node are
-        // editable because JavaScript may delete a parent node of the composition
-        // node. In this case, WebKit crashes while deleting texts from the parent
-        // node, which doesn't exist any longer.
-        if (auto range = editor.compositionRange()) {
-            if (!range->startContainer().isContentEditable())
-                return nullptr;
-        }
-    }
-    return targetFrame;
-}
-
-void WebPage::cancelComposition(const String& compositionString)
-{
-    if (RefPtr targetFrame = targetFrameForEditing(*this))
-        protect(targetFrame->editor())->confirmComposition(compositionString);
-}
-
-void WebPage::deleteSurrounding(int64_t offset, unsigned characterCount)
-{
-    RefPtr targetFrame = targetFrameForEditing(*this);
-    if (!targetFrame)
-        return;
-
-    auto& selection = targetFrame->selection().selection();
-    if (selection.isNone())
-        return;
-
-    auto selectionStart = selection.visibleStart();
-    auto surroundingStart = startOfEditableContent(selectionStart);
-    auto surroundingRange = makeSimpleRange(surroundingStart, endOfEditableContent(selectionStart));
-    auto cursorPositionRange = makeSimpleRange(surroundingStart, selectionStart);
-    if (!surroundingRange || !cursorPositionRange)
-        return;
-
-    auto cursorPosition = WebCore::characterCount(*cursorPositionRange);
-    if (offset < -static_cast<int64_t>(cursorPosition))
-        return;
-
-    auto characterRange = WebCore::CharacterRange(cursorPosition + offset, characterCount);
-    auto selectionRange = resolveCharacterRange(*surroundingRange, characterRange);
-
-    targetFrame->editor().setIgnoreSelectionChanges(true);
-    protect(targetFrame->selection())->setSelection(VisibleSelection(selectionRange));
-    targetFrame->editor().deleteSelectionWithSmartDelete(false);
-    targetFrame->editor().setIgnoreSelectionChanges(false);
-    sendEditorStateUpdate();
-}
-
-#endif
-
 void WebPage::didApplyStyle()
 {
     sendEditorStateUpdate();
@@ -8638,9 +8578,8 @@ void WebPage::elementDidBlur(WebCore::Element& element)
 #elif PLATFORM(MAC)
                 protectedThis->send(Messages::WebPageProxy::SetFocusedElementInputType(InputType::None));
 #elif PLATFORM(GTK) || PLATFORM(WPE)
-                // Clear it first so that setInputMethodState() does not hold the reset back again.
-                protectedThis->m_recentlyBlurredElement = nullptr;
-                protectedThis->setInputMethodState(nullptr);
+                RefPtr blurredElement = protectedThis->m_recentlyBlurredElement;
+                protectedThis->resetInputMethodStateAfterBlur(*blurredElement);
 #endif
             }
             protectedThis->m_recentlyBlurredElement = nullptr;

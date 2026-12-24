@@ -69,10 +69,15 @@ static bool urlRequiresChromeBrowser(StringView domain, StringView baseDomain)
     if (domain == "www.apple.com"_s)
         return true;
 
-#if ENABLE(THUNDER)
     if (baseDomain == "primevideo.com"_s)
         return true;
-#endif
+
+    // Additional quirk related with PrimeVideo, use Chrome UA for unagi.amazon.*.
+    if (domain.startsWith("unagi."_s) && PublicSuffixStore::singleton().domainWithoutPublicSuffix(baseDomain) == "amazon"_s)
+        return true;
+
+    if (domain == "play.xbox.com"_s || baseDomain == "xboxlive.com"_s)
+        return true;
 
     // Use Chrome UA for luna.amazon.* otherwise the user gets an error popup when starting a game.
     if (domain.startsWith("luna."_s) && PublicSuffixStore::singleton().domainWithoutPublicSuffix(baseDomain) == "amazon"_s)
@@ -80,6 +85,11 @@ static bool urlRequiresChromeBrowser(StringView domain, StringView baseDomain)
 
     // DRM playback fails on tv.orange.fr with WebKitGTK's standard user agent.
     if (domain == "tv.orange.fr"_s)
+        return true;
+
+    // MSE playback stops and doesn't resume, the UA sets the MediaSource ready state to
+    // HaveCurrentData after a couple seconds of playback, which suspends the player.
+    if (baseDomain == "rts.ch"_s)
         return true;
 
     return false;
@@ -116,6 +126,11 @@ static bool urlRequiresFirefoxBrowser(StringView domain, StringView baseDomain)
     if (baseDomain == "hbomax.com"_s)
         return true;
 #endif
+
+    // GeForceNow currently requires a Firefox UA because its keyboard-lock implementation matches
+    // with ours.
+    if (domain == "play.geforcenow.com"_s)
+        return true;
 
     return false;
 }

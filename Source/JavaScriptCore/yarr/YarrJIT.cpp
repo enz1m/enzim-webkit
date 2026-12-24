@@ -3528,7 +3528,7 @@ class YarrGenerator final : public YarrJITInfo {
             PatternTerm* term = op.m_term;
 
             m_backtrackingState.link(*this, op);
-            // If we fallthough to the same CharacterClassOnce, we will override this index register, so we do not need to load here.
+            // Skip the load if the previous term's backtrack reloads the index anyway.
             if (!fallThroughToCharacterClassFixedCount)
                 loadFromFrame(term->frameLocation + BackTrackInfoCharacterClass::beginIndex(), m_regs.index);
             m_backtrackingState.fallthrough();
@@ -4000,8 +4000,10 @@ class YarrGenerator final : public YarrJITInfo {
                     if (opIndex != 0) {
                         auto& previousOp = m_ops[opIndex - 1];
                         if (previousOp.m_op == YarrOpCode::Term) {
-                            auto* term = previousOp.m_term;
-                            if (term->type == PatternTerm::Type::CharacterClass && term->quantityType == QuantifierType::FixedCount)
+                            auto* previousTerm = previousOp.m_term;
+                            // A fixed width {n} class never moves the index, so its backtrack doesn't reload it.
+                            if (previousTerm->type == PatternTerm::Type::CharacterClass && previousTerm->quantityType == QuantifierType::FixedCount
+                                && (previousTerm->quantityMaxCount == 1 || !previousTerm->isFixedWidthCharacterClass()))
                                 fallThroughToCharacterClassFixedCount = true;
                         }
                     }
@@ -4891,7 +4893,7 @@ class YarrGenerator final : public YarrJITInfo {
             }
 
             ++opIndex;
-        } while (opIndex < m_ops.size() && !hasExceededCodeSizeLimit());
+        } while (opIndex < m_ops.size());
 
         termMatchTargets.takeLast();
     }
@@ -5700,18 +5702,7 @@ class YarrGenerator final : public YarrJITInfo {
             case YarrOpCode::MatchFailed:
                 break;
             }
-        } while (opIndex && !hasExceededCodeSizeLimit());
-    }
-
-    bool hasExceededCodeSizeLimit()
-    {
-        if (m_failureReason)
-            return true;
-        if (m_jit.m_assembler.buffer().codeSize() > Options::maximumRegExpJITCodeSize()) [[unlikely]] {
-            m_failureReason = JITFailureReason::GeneratedCodeSizeTooLarge;
-            return true;
-        }
-        return false;
+        } while (opIndex);
     }
 
     bool isEOLStringListAlternative(const YarrOp& op)
@@ -5767,6 +5758,7 @@ class YarrGenerator final : public YarrJITInfo {
                         return l->m_minimumSize > r->m_minimumSize;
                     });
                     nestedDisjunction->m_alternatives.last()->m_isLastAlternative = true;
+                    RELEASE_ASSERT(nestedDisjunction->m_alternatives.last()->m_minimumSize == nestedDisjunction->m_minimumSize);
                 }
 
                 alternativeBeginOpCode = YarrOpCode::StringListAlternativeBegin;
@@ -7318,17 +7310,9 @@ public:
         generate();
         if (m_disassembler)
             m_disassembler->setEndOfGenerate(m_jit.label());
-        if (m_failureReason) {
-            codeBlock.setFallBackWithFailureReason(*m_failureReason);
-            return;
-        }
         backtrack();
         if (m_disassembler)
             m_disassembler->setEndOfBacktrack(m_jit.label());
-        if (m_failureReason) {
-            codeBlock.setFallBackWithFailureReason(*m_failureReason);
-            return;
-        }
 
         ptrdiff_t codeSize = MacroAssembler::differenceBetween(startOfMainCode, m_jit.label());
         bool canInline = ([&] -> bool {
@@ -7921,9 +7905,6 @@ static void dumpCompileFailure(JITFailureReason failure)
         break;
     case JITFailureReason::OffsetTooLarge:
         dataLog("Can't JIT because pattern exceeds string length limits\n");
-        break;
-    case JITFailureReason::GeneratedCodeSizeTooLarge:
-        dataLog("Can't JIT because generated code size exceeds limit\n");
         break;
     }
 }

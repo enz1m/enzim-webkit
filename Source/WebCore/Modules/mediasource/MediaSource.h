@@ -199,6 +199,7 @@ private:
     void open();
 
     void removeSourceBufferWithOptionalDestruction(SourceBuffer&, bool withDestruction);
+    void removeAllSourceBuffersAndShutdownPrivate();
 
     using RendererType = MediaSourcePrivateClient::RendererType;
     void failedToCreateRenderer(RendererType);
@@ -228,6 +229,8 @@ private:
     bool m_openDeferred { false };
     bool m_sourceopenPending { false };
     bool m_isAttached { false };
+    bool m_isBeingDestroyed { false };
+
     std::optional<ReadyState> m_readyStateBeforeDetached;
 #if ENABLE(MEDIA_SOURCE_IN_WORKERS)
     const RefPtr<MediaSourceHandle> m_handle;

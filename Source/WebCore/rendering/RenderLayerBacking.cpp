@@ -3664,7 +3664,7 @@ void RenderLayerBacking::updateDirectlyCompositedBackgroundImage(PaintedContents
     if (contentsInfo.isDirectlyCompositedImage())
         return;
 
-    if (!contentsInfo.isSimpleContainer()) {
+    if (!contentsInfo.isSimpleContainer() || !is<RenderBox>(renderer())) {
         m_graphicsLayer->setContentsToNativeImage(nullptr);
         return;
     }

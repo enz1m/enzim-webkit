@@ -86,6 +86,7 @@
 #////////////////////////////////////////////////////////////////////////////////////////
 
 # Platform-specific directories.
+ipc/glib [ Pass ]
 scrollingcoordinator/ [ Pass ]
 scrollingcoordinator/mac/ [ Skip ]
 scrollingcoordinator/ios/ [ Skip ]
@@ -637,6 +638,16 @@ webkit.org/b/314179 media/media-source/media-managedmse-waiting-at-gap.html [ Fa
 webkit.org/b/307141 media/media-source/media-source-seek-and-play.html [ Failure Pass ]
 
 webkit.org/b/315030 media/media-source/media-source-webm-seek-singlekeyframe.html [ Timeout Pass ]
+
+# buffered ranges are truncated to microseconds with GStreamer.
+media/media-source/media-source-remove-rounding.html [ Failure ]
+
+webkit.org/b/329406 media/media-source/media-source-seek-unbuffered-readystate.html [ Failure Timeout Pass ]
+webkit.org/b/329406 imported/w3c/web-platform-tests/media-source/mediasource-seek-unbuffered-readystate.html [ Failure Timeout Pass ]
+
+# MSE in worker requires a thread-safe MediaSource implementation, which the GStreamer ports lack.
+webkit.org/b/329641 imported/w3c/web-platform-tests/media-source/dedicated-worker/managed [ Failure ]
+webkit.org/b/329641 media/media-source/media-source-worker-webm-track-configuration-race.html [ Skip ]
 
 # NOTIFICATION_EVENT tests
 http/tests/workers/service/shownotification-allowed-document.html [ Pass ]
@@ -1687,6 +1698,8 @@ webkit.org/b/144690 editing/spelling/context-menu-suggestions-subword-selection.
 webkit.org/b/144690 editing/spelling/delete-into-misspelled-word.html [ Skip ]
 webkit.org/b/144690 editing/spelling/grammar-arrow-downstream-into-multiword-phrase.html [ Skip ]
 webkit.org/b/144690 editing/spelling/grammar-arrow-upstream-into-multiword-phrase.html [ Skip ]
+webkit.org/b/144690 editing/spelling/grammar-correction-shown-after-text-shifts-under-previous-caret.html [ Skip ]
+webkit.org/b/144690 editing/spelling/grammar-correction-shown-again-after-leaving-word.html [ Skip ]
 webkit.org/b/144690 editing/spelling/grammar-correction-shown-clicking-middle-of-word.html [ Skip ]
 webkit.org/b/144690 editing/spelling/grammar-correction-shown-clicking-multiword-phrase.html [ Skip ]
 webkit.org/b/144690 editing/spelling/grammar-edit-word.html [ Skip ]
@@ -3055,6 +3068,9 @@ webkit.org/b/320603 webrtc/multi-video.html [ Failure Pass ]
 # Flaky on the bots, but consistently pass locally.
 http/wpt/webrtc/script-transform-oversized-frame.html [ Pass Failure ]
 webrtc/audio-replaceTrack-ringbuffer-uaf.html [ Pass Failure ]
+
+# Passes with libwebrtc, but fails with GstWebRTC
+platform/glib/webrtc/video-player-requests-key-frame.html [ Pass Failure ]
 
 #////////////////////////////////////////////////////////////////////////////////////////
 # End of WebRTC-related bugs
@@ -4561,6 +4577,7 @@ fast/harness/platform-layer-tree-as-text.html [ Skip ]
 
 http/tests/iframe-memory-monitor/media-video-autoplay-in-frames.html [ Skip ] # Timeout.
 media/media-source/media-source-rendering-update-count.html [ Skip ] # Timeout.
+media/media-source/media-source-detachable-collected-while-detached.html [ Pass ]
 
 http/tests/lockdown-mode/heic-shown-in-lockdown-mode.http.html [ Failure ]
 http/tests/lockdown-mode/no-heic-in-lockdown-mode.https.html [ Failure ]
@@ -5269,6 +5286,8 @@ webkit.org/b/328311 [ Debug ] media/media-source/media-source-dropped-iframe.htm
 
 # Gardening 2026-10-23
 webkit.org/b/312871 media/media-source/media-source-seek-to-zero-then-play.html [ Pass Timeout ]
+
+http/tests/security/sandboxed-iframe-nested-cross-site-attribute-mutation-reinherit.html [ Crash Pass ]
 
 # End: Common failures between GTK and WPE.
 

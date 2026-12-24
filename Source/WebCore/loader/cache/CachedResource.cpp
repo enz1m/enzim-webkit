@@ -53,6 +53,7 @@
 #include "SecurityOrigin.h"
 #include "SubresourceLoader.h"
 #include <wtf/CompletionHandler.h>
+#include <wtf/MainThread.h>
 #include <wtf/MathExtras.h>
 #include <wtf/StdLibExtras.h>
 #include <wtf/URL.h>
@@ -187,6 +188,12 @@ void CachedResource::load(CachedResourceLoader& cachedResourceLoader)
         }
     }
 
+    if (RefPtr document = cachedResourceLoader.document(); document && document->backForwardCacheState() == Document::InBackForwardCache) {
+        CACHEDRESOURCE_RELEASE_LOG_WITH_FRAME("load: Document already in back/forward cache", frame.get());
+        failBeforeStarting();
+        return;
+    }
+
     Ref frameLoader = frame->loader();
     if (m_options.securityCheck == SecurityCheckPolicy::DoSecurityCheck && !m_options.keepAlive && !shouldUsePingLoad(type())) {
         while (true) {
@@ -283,7 +290,7 @@ void CachedResource::loadFrom(const CachedResource& resource)
 
 void CachedResource::setBodyDataFrom(const CachedResource& resource)
 {
-    m_data = resource.m_data;
+    setResourceBuffer(RefPtr { resource.m_data });
     m_cryptographicDigests = resource.m_cryptographicDigests;
     mutableResponse() = resource.response();
     mutableResponse().setTainting(m_responseTainting);
@@ -322,7 +329,7 @@ void CachedResource::error(CachedResource::Status status)
 {
     setStatus(status);
     ASSERT(errorOccurred());
-    m_data = nullptr;
+    setResourceBuffer(nullptr);
 
     clearCachedCryptographicDigests();
     setLoading(false);
@@ -586,7 +593,7 @@ void CachedResource::removeClient(CachedResourceClient& client)
             memoryCache->remove(*this);
             return;
         }
-        if (RefPtr data = m_data)
+        if (RefPtr data = resourceBuffer())
             data->hintMemoryNotNeededSoon();
     }
 
@@ -948,23 +955,42 @@ inline void CachedResourceCallback::cancel()
     m_timer.stop();
 }
 
+void CachedResource::setResourceBuffer(RefPtr<FragmentedSharedBuffer>&& buffer)
+{
+    RELEASE_ASSERT(isMainThread());
+
+    RefPtr<FragmentedSharedBuffer> oldBuffer;
+    {
+        Locker locker { m_dataLock };
+        oldBuffer = std::exchange(m_data, WTF::move(buffer));
+    }
+    // oldBuffer is released here, with m_dataLock no longer held, so that a concurrent reader
+    // blocked in resourceBufferConcurrently() is not kept waiting on ~FragmentedSharedBuffer().
+}
+
+RefPtr<FragmentedSharedBuffer> CachedResource::resourceBufferConcurrently() const
+{
+    Locker locker { m_dataLock };
+    return m_data;
+}
+
 #if ENABLE(SHAREABLE_RESOURCE)
 
 void CachedResource::tryReplaceEncodedData(SharedBuffer& newBuffer)
 {
-    if (!m_data)
+    if (!resourceBuffer())
         return;
-    
+
     if (!mayTryReplaceEncodedData())
         return;
 
     // We have to compare the buffers because we can't tell if the replacement file backed data is for the
     // same resource or if we made a second request with the same URL which gave us a different resource.
     // We have seen this happen for cached POST resources.
-    if (*m_data != newBuffer)
+    if (*resourceBuffer() != newBuffer)
         return;
 
-    m_data = newBuffer;
+    setResourceBuffer(&newBuffer);
     didReplaceSharedBufferContents();
 }
 
@@ -990,7 +1016,7 @@ ResourceCryptographicDigest CachedResource::cryptographicDigest(ResourceCryptogr
         // A parked script holds no bytes to digest.
         if (auto* script = dynamicDowncast<CachedScript>(const_cast<CachedResource&>(*this)))
             script->unpark();
-        existingDigest = cryptographicDigestForSharedBuffer(algorithm, protect(m_data).get());
+        existingDigest = cryptographicDigestForSharedBuffer(algorithm, protect(resourceBuffer()).get());
     }
     return *existingDigest;
 }
