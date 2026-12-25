@@ -1,0 +1,14 @@
+<!DOCTYPE html><!-- webkit-test-runner [ AcceleratedCompositingEnabled=false ] -->
+<p id="result">FAIL: the page did not change</p>
+<script>
+if (window.testRunner) {
+    testRunner.dumpAsText();
+    testRunner.waitUntilDone();
+}
+onload = async () => {
+    const transition = document.startViewTransition(() => { result.textContent = "PASS: the page changed without a transition"; });
+    await transition.ready.catch(() => { });
+    await transition.finished;
+    window.testRunner?.notifyDone();
+};
+</script>

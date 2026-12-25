@@ -9443,7 +9443,7 @@ void Document::dispatchPagehideEvent(PageshowEventPersistence persisted)
 // https://www.w3.org/TR/css-view-transitions-2/#vt-rule-algo
 Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTransitionRule()
 {
-    if (hidden())
+    if (hidden() || !settings().acceleratedCompositingEnabled())
         return SkipTransition { };
 
     RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
@@ -12833,6 +12833,12 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
 
     if (hidden()) {
         viewTransition->skipViewTransition(Exception { ExceptionCode::InvalidStateError, "View transition was skipped because document visibility state is hidden."_s });
+        return viewTransition;
+    }
+
+    // Captured states are drawn as composited layers.
+    if (!settings().acceleratedCompositingEnabled()) {
+        viewTransition->skipViewTransition(Exception { ExceptionCode::InvalidStateError, "View transition was skipped because accelerated compositing is disabled."_s });
         return viewTransition;
     }
 
