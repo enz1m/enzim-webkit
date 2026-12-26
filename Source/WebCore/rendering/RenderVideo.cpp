@@ -425,7 +425,7 @@ void RenderVideo::paintReplaced(PaintInfo& paintInfo, const LayoutPoint& paintOf
 
     // Painting contents during fullscreen playback causes stutters on iOS when the device is rotated.
     // https://bugs.webkit.org/show_bug.cgi?id=142097
-    if (videoElement->supportsAcceleratedRendering() && videoElement->isFullscreen())
+    if (hasAcceleratedCompositing() && videoElement->supportsAcceleratedRendering() && videoElement->isFullscreen())
         return;
 
     // Avoid unnecessary paints by skipping software painting if
