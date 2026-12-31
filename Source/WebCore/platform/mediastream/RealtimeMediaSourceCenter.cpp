@@ -308,12 +308,20 @@ void RealtimeMediaSourceCenter::enumerateDevices(bool shouldEnumerateCamera, boo
 
 void RealtimeMediaSourceCenter::validateRequestConstraints(ValidateHandler&& validateHandler, const MediaStreamRequest& request, MediaDeviceHashSalts&& deviceIdentifierHashSalts)
 {
-    bool shouldEnumerateCamera = request.videoConstraints.isValid;
+    bool isDisplayRequest = request.type == MediaStreamRequest::Type::DisplayMedia || request.type == MediaStreamRequest::Type::DisplayMediaWithAudio;
     bool shouldEnumerateDisplay = displayCaptureFactory().displayCaptureDeviceManager().requiresCaptureDevicesEnumeration();
+    // Listing cameras can raise a camera dialog, which a request for the screen has no use for.
+    bool shouldEnumerateCamera = request.videoConstraints.isValid && !(isDisplayRequest && shouldEnumerateDisplay);
     bool shouldEnumerateMicrophone = request.audioConstraints.isValid;
     bool shouldEnumerateSpeakers = false;
-    enumerateDevices(shouldEnumerateCamera, shouldEnumerateDisplay, shouldEnumerateMicrophone, shouldEnumerateSpeakers, [this, protectedThis = Ref { *this }, validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
-        validateHandler(validateRequestConstraintsAfterEnumeration(request, deviceIdentifierHashSalts));
+    enumerateDevices(shouldEnumerateCamera, shouldEnumerateDisplay, shouldEnumerateMicrophone, shouldEnumerateSpeakers, [this, protectedThis = Ref { *this }, isDisplayRequest, validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
+        CompletionHandler<void()> validate = [this, protectedThis = WTF::move(protectedThis), validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
+            validateHandler(validateRequestConstraintsAfterEnumeration(request, deviceIdentifierHashSalts));
+        };
+        if (isDisplayRequest && request.videoConstraints.isValid)
+            displayCaptureFactory().displayCaptureDeviceManager().selectCaptureSource(WTF::move(validate));
+        else
+            validate();
     });
 }
 

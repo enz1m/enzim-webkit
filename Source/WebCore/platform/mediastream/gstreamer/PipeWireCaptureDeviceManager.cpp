@@ -108,13 +108,12 @@ void PipeWireCaptureDeviceManager::computeCaptureDevices(CompletionHandler<void(
     m_portal = DesktopPortalCamera::create();
 
     GST_DEBUG("Checking with Camera portal");
-    if (!m_portal || !m_portal->isCameraPresent()) {
-        GST_DEBUG("Portal not present or has no camera");
+    if (!m_portal) {
+        GST_DEBUG("Portal not present");
         notifyDevicesComputed();
         return;
     }
 
-    GST_DEBUG("Attempting to access the camera");
     m_portal->accessCamera([this](auto fd) mutable {
         if (!fd)
             GST_DEBUG("Camera access unavailable");

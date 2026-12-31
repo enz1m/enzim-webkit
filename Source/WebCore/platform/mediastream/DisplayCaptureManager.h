@@ -39,6 +39,9 @@ public:
     };
 
     virtual bool requiresCaptureDevicesEnumeration() const { return false; }
+
+    // Lets the person pick what a display request captures, before captureDevices() is matched with it.
+    virtual void selectCaptureSource(CompletionHandler<void()>&& callback) { callback(); }
 };
 
 } // namespace WebCore

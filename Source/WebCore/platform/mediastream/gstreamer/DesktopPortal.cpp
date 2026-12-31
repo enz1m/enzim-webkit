@@ -24,12 +24,8 @@
 
 #include "GRefPtrGStreamer.h"
 #include "GStreamerCommon.h"
-#include <gio/gunixfdlist.h>
 #include <gst/video/video-format.h>
 #include <optional>
-#include <unistd.h>
-#include <wtf/Scope.h>
-#include <wtf/UUID.h>
 #include <wtf/WeakRandomNumber.h>
 #include <wtf/glib/GLibExtras.h>
 #include <wtf/glib/GMallocString.h>
@@ -41,288 +37,325 @@
 
 namespace WebCore {
 
-static const Seconds s_dbusCallTimeout = 10_ms;
+// How long the portal may take to accept a call. What it answers then waits for the person, even
+// where no dialog belongs to the request: a desktop can be busy with the dialog of another one.
+static constexpr Seconds portalTimeout = 15_s;
 
-static GRefPtr<GDBusProxy> createDBusProxy(ASCIILiteral interfaceName)
+static constexpr auto portalName = "org.freedesktop.portal.Desktop"_s;
+static constexpr auto portalPath = "/org/freedesktop/portal/desktop"_s;
+
+static GRefPtr<GDBusConnection> sessionBus()
 {
     GUniqueOutPtr<GError> error;
-    GRefPtr proxy = adoptGRef(g_dbus_proxy_new_for_bus_sync(G_BUS_TYPE_SESSION,
-        static_cast<GDBusProxyFlags>(G_DBUS_PROXY_FLAGS_DO_NOT_CONNECT_SIGNALS | G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES), nullptr,
-        "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", interfaceName.characters(), nullptr, &error.outPtr()));
-    if (error) {
-        SAFE_GST_PRINTERRLN("Unable to connect to the Deskop portal: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return nullptr;
-    }
-    return proxy;
+    GRefPtr connection = adoptGRef(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error.outPtr()));
+    if (!connection)
+        SAFE_GST_PRINTERRLN("Unable to connect to the Desktop portal: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+    return connection;
 }
 
-RefPtr<DesktopPortalCamera> DesktopPortalCamera::create()
+static String createToken()
 {
-    auto interfaceName = "org.freedesktop.portal.Camera"_s;
-    auto proxy = createDBusProxy(interfaceName);
-    if (!proxy)
-        return nullptr;
-    return adoptRef(*new DesktopPortalCamera(interfaceName, WTF::move(proxy)));
+    return makeString("WebKit"_s, weakRandomNumber<uint32_t>());
 }
 
-DesktopPortalCamera::DesktopPortalCamera(ASCIILiteral interfaceName, GRefPtr<GDBusProxy>&& proxy)
-    : DesktopPortal(interfaceName, WTF::move(proxy))
-{
-}
-
-RefPtr<DesktopPortalScreenCast> DesktopPortalScreenCast::create()
-{
-    auto interfaceName = "org.freedesktop.portal.ScreenCast"_s;
-    auto proxy = createDBusProxy(interfaceName);
-    if (!proxy)
-        return nullptr;
-    return adoptRef(*new DesktopPortalScreenCast(interfaceName, WTF::move(proxy)));
-}
-
-DesktopPortalScreenCast::DesktopPortalScreenCast(ASCIILiteral interfaceName, GRefPtr<GDBusProxy>&& proxy)
-    : DesktopPortal(interfaceName, WTF::move(proxy))
-{
-}
-
-DesktopPortal::DesktopPortal(ASCIILiteral interfaceName, GRefPtr<GDBusProxy>&& proxy)
-    : m_interfaceName(interfaceName)
-    , m_proxy(WTF::move(proxy))
+DesktopPortal::DesktopPortal(ASCIILiteral interfaceName, GRefPtr<GDBusConnection>&& connection)
+    : m_connection(WTF::move(connection))
+    , m_interfaceName(interfaceName)
 {
 }
 
 DesktopPortal::~DesktopPortal()
 {
-    if (m_responseSignalId)
-        g_dbus_connection_signal_unsubscribe(g_dbus_proxy_get_connection(m_proxy.get()), m_responseSignalId);
-
-    if (m_currentResponseCallback)
-        m_currentResponseCallback(nullptr);
+    stop();
 }
 
-GRefPtr<GVariant> DesktopPortal::getProperty(ASCIILiteral name)
+void DesktopPortal::stop()
 {
-    GRefPtr propertiesResult = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "org.freedesktop.DBus.Properties.Get",
-        g_variant_new("(ss)", m_interfaceName.characters(), name.characters()), G_DBUS_CALL_FLAGS_NONE,
-        s_dbusCallTimeout.millisecondsAs<int>(), nullptr, nullptr));
-    if (propertiesResult) {
-        GRefPtr<GVariant> property;
-        g_variant_get(propertiesResult.get(), "(v)", &property.outPtr());
-        return property;
+    if (GRefPtr cancellable = std::exchange(m_cancellable, nullptr))
+        g_cancellable_cancel(cancellable.get());
+
+    if (m_responseSignalId) {
+        // The dialog of a request nobody waits for anymore goes away with it.
+        g_dbus_connection_call(m_connection.get(), portalName.characters(), m_requestPath.utf8().legacyCStringPointer(), "org.freedesktop.portal.Request",
+            "Close", nullptr, nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
     }
-    return nullptr;
+    stopWaitingForResponse();
 }
 
-void DesktopPortal::waitResponseSignal(UTF8CStringView objectPath, ResponseCallback&& callback)
+void DesktopPortal::stopWaitingForResponse()
 {
-    RELEASE_ASSERT(!m_currentResponseCallback);
-    m_currentResponseCallback = WTF::move(callback);
-    auto* connection = g_dbus_proxy_get_connection(m_proxy.get());
-    auto signalId = g_dbus_connection_signal_subscribe(connection, "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request",
-        "Response", objectPath.utf8(), nullptr, G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE, reinterpret_cast<GDBusSignalCallback>(+[](GDBusConnection*, const char* /* senderName */, const char* /* objectPath */, const char* /* interfaceName */, const char* /* signalName */, GVariant* parameters, gpointer userData) {
-            auto& self = *reinterpret_cast<DesktopPortal*>(userData);
-            self.notifyResponse(parameters);
-        }), this, nullptr);
-
-    while (m_currentResponseCallback)
-        g_main_context_iteration(nullptr, false);
-
-    g_dbus_connection_signal_unsubscribe(connection, signalId);
+    if (auto signalId = std::exchange(m_responseSignalId, 0))
+        g_dbus_connection_signal_unsubscribe(m_connection.get(), signalId);
+    m_responseCallback = nullptr;
 }
 
-void DesktopPortal::notifyResponse(GVariant* parameters)
+String DesktopPortal::objectPath(ASCIILiteral kind, const String& token) const
 {
-    auto signalId = std::exchange(m_responseSignalId, 0);
-
-    m_currentResponseCallback(parameters);
-
-    if (signalId)
-        g_dbus_connection_signal_unsubscribe(g_dbus_proxy_get_connection(m_proxy.get()), signalId);
+    auto uniqueName = StringView::fromLatin1(g_dbus_connection_get_unique_name(m_connection.get()));
+    auto sender = makeStringByReplacingAll(uniqueName.substring(1), '.', '_');
+    return makeString(portalPath, '/', kind, '/', sender, '/', token);
 }
 
-bool DesktopPortalCamera::isCameraPresent()
+void DesktopPortal::call(ASCIILiteral interfaceName, ASCIILiteral method, GVariant* parameters, ReplyCallback&& callback)
 {
-    auto isCameraPresent = getProperty("IsCameraPresent"_s);
-    if (!isCameraPresent)
-        return false;
+    struct Call {
+        WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(Call);
+        GRefPtr<GCancellable> cancellable;
+        ASCIILiteral method;
+        ReplyCallback callback;
+    };
 
-    return g_variant_get_boolean(isCameraPresent.get());
+    if (!m_cancellable)
+        m_cancellable = adoptGRef(g_cancellable_new());
+
+    g_dbus_connection_call_with_unix_fd_list(m_connection.get(), portalName.characters(), portalPath.characters(), interfaceName.characters(), method.characters(),
+        parameters, nullptr, G_DBUS_CALL_FLAGS_NONE, portalTimeout.millisecondsAs<int>(), nullptr, m_cancellable.get(), [](GObject* connection, GAsyncResult* result, gpointer userData) {
+            std::unique_ptr<Call> call(static_cast<Call*>(userData));
+            GUniqueOutPtr<GError> error;
+            GRefPtr<GUnixFDList> fdList;
+            GRefPtr reply = adoptGRef(g_dbus_connection_call_with_unix_fd_list_finish(G_DBUS_CONNECTION(connection), &fdList.outPtr(), result, &error.outPtr()));
+            // A cancelled call belongs to an exchange that is over, and maybe to a portal that is gone.
+            if (g_cancellable_is_cancelled(call->cancellable.get()))
+                return;
+            if (error)
+                SAFE_GST_PRINTERRLN("Desktop portal %s error: %s", call->method, UTF8CStringView::unsafeFromUTF8(error->message));
+            call->callback(WTF::move(reply), WTF::move(fdList));
+        }, makeUnique<Call>(Call { m_cancellable, method, WTF::move(callback) }).release());
+}
+
+void DesktopPortal::getProperty(ASCIILiteral name, Function<void(GRefPtr<GVariant>&&)>&& callback)
+{
+    call("org.freedesktop.DBus.Properties"_s, "Get"_s, g_variant_new("(ss)", m_interfaceName.characters(), name.characters()), [callback = WTF::move(callback)](auto&& reply, auto&&) {
+        GRefPtr<GVariant> property;
+        if (reply && g_variant_is_of_type(reply.get(), G_VARIANT_TYPE("(v)")))
+            g_variant_get(reply.get(), "(v)", &property.outPtr());
+        callback(WTF::move(property));
+    });
+}
+
+void DesktopPortal::request(ASCIILiteral method, NOESCAPE const CreateParameters& createParameters, Function<void(GRefPtr<GVariant>&&)>&& callback)
+{
+    auto token = createToken();
+    m_requestPath = objectPath("request"_s, token);
+    m_responseCallback = WTF::move(callback);
+    // Listen before asking, so that an immediate response is not missed.
+    m_responseSignalId = g_dbus_connection_signal_subscribe(m_connection.get(), portalName.characters(), "org.freedesktop.portal.Request",
+        "Response", m_requestPath.utf8().legacyCStringPointer(), nullptr, G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE, [](GDBusConnection*, const char*, const char*, const char*, const char*, GVariant* parameters, gpointer userData) {
+            Ref { *static_cast<DesktopPortal*>(userData) }->didReceiveResponse(parameters);
+        }, this, nullptr);
+
+    GVariantBuilder options;
+    g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&options, "{sv}", "handle_token", gVariantNewString(token.utf8()));
+    call(m_interfaceName, method, createParameters(options), [this](auto&& reply, auto&&) {
+        if (!reply)
+            fail();
+    });
+}
+
+void DesktopPortal::didReceiveResponse(GVariant* parameters)
+{
+    auto callback = WTF::move(m_responseCallback);
+    stopWaitingForResponse();
+    if (!callback)
+        return;
+
+    if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(ua{sv})"))) {
+        fail();
+        return;
+    }
+
+    uint32_t response;
+    GRefPtr<GVariant> results;
+    g_variant_get(parameters, "(u@a{sv})", &response, &results.outPtr());
+    if (response) {
+        fail();
+        return;
+    }
+    callback(WTF::move(results));
+}
+
+void DesktopPortal::openPipeWireRemote(GVariant* parameters, Function<void(int)>&& callback)
+{
+    call(m_interfaceName, "OpenPipeWireRemote"_s, parameters, [this, callback = WTF::move(callback)](auto&& reply, auto&& fdList) {
+        int fd = -1;
+        if (reply && fdList && g_variant_is_of_type(reply.get(), G_VARIANT_TYPE("(h)"))) {
+            int index;
+            g_variant_get(reply.get(), "(h)", &index);
+            GUniqueOutPtr<GError> error;
+            fd = g_unix_fd_list_get(fdList.get(), index, &error.outPtr());
+            if (error)
+                SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+        }
+        if (fd == -1) {
+            fail();
+            return;
+        }
+        callback(fd);
+    });
+}
+
+RefPtr<DesktopPortalCamera> DesktopPortalCamera::create()
+{
+    auto connection = sessionBus();
+    if (!connection)
+        return nullptr;
+    return adoptRef(*new DesktopPortalCamera(WTF::move(connection)));
+}
+
+DesktopPortalCamera::DesktopPortalCamera(GRefPtr<GDBusConnection>&& connection)
+    : DesktopPortal("org.freedesktop.portal.Camera"_s, WTF::move(connection))
+{
+}
+
+DesktopPortalCamera::~DesktopPortalCamera()
+{
+    fail();
+}
+
+void DesktopPortalCamera::fail()
+{
+    stop();
+    if (auto callback = std::exchange(m_callback, nullptr))
+        callback(std::nullopt);
 }
 
 void DesktopPortalCamera::accessCamera(Function<void(std::optional<int>)>&& callback)
 {
-    auto token = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
-    GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-    g_variant_builder_add(&options, "{sv}", "handle_token", gVariantNewString(token.utf8()));
+    fail();
+    m_callback = WTF::move(callback);
 
-    auto connection = g_dbus_proxy_get_connection(m_proxy.get());
-    auto connectionString = StringView::fromLatin1(g_dbus_connection_get_unique_name(connection));
-    auto sender = makeStringByReplacingAll(connectionString.substring(1), '.', '_');
-    auto objectPath = makeString("/org/freedesktop/portal/desktop/request/"_s, sender, '/', token);
-
-    m_currentResponseCallback = [callback = WTF::move(callback), this](auto* variant) mutable {
-        if (!variant) {
-            callback(std::nullopt);
+    getProperty("IsCameraPresent"_s, [this](auto&& isPresent) {
+        if (!isPresent || !g_variant_is_of_type(isPresent.get(), G_VARIANT_TYPE_BOOLEAN) || !g_variant_get_boolean(isPresent.get())) {
+            fail();
             return;
         }
 
-        uint32_t response;
-        g_variant_get(variant, "(u@a{sv})", &response, nullptr);
-        // 0 response value means the user allowed device access.
-        if (!response) {
-            callback(openCameraPipewireRemote());
-            return;
-        }
+        request("AccessCamera"_s, [](auto& options) {
+            return g_variant_new("(a{sv})", &options);
+        }, [this](auto&&) {
+            GVariantBuilder options;
+            g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+            openPipeWireRemote(g_variant_new("(a{sv})", &options), [this](int fd) {
+                std::exchange(m_callback, nullptr)(fd);
+            });
+        });
+    });
+}
+
+RefPtr<DesktopPortalScreenCast> DesktopPortalScreenCast::create()
+{
+    auto connection = sessionBus();
+    if (!connection)
+        return nullptr;
+    return adoptRef(*new DesktopPortalScreenCast(WTF::move(connection)));
+}
+
+DesktopPortalScreenCast::DesktopPortalScreenCast(GRefPtr<GDBusConnection>&& connection)
+    : DesktopPortal("org.freedesktop.portal.ScreenCast"_s, WTF::move(connection))
+{
+}
+
+DesktopPortalScreenCast::~DesktopPortalScreenCast()
+{
+    fail();
+}
+
+void DesktopPortalScreenCast::fail()
+{
+    stop();
+    if (auto path = std::exchange(m_sessionPath, { }); !path.isNull())
+        closeSession(path);
+    if (auto callback = std::exchange(m_callback, nullptr))
         callback(std::nullopt);
-    };
-
-    m_responseSignalId = g_dbus_connection_signal_subscribe(connection, "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request",
-        "Response", objectPath.utf8().legacyCStringPointer(), nullptr, G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE, reinterpret_cast<GDBusSignalCallback>(+[](GDBusConnection*, const char* /* senderName */, const char* /* objectPath */, const char* /* interfaceName */, const char* /* signalName */, GVariant* parameters, gpointer userData) {
-            auto& self = *reinterpret_cast<DesktopPortal*>(userData);
-            self.notifyResponse(parameters);
-        }), this, nullptr);
-
-    g_dbus_proxy_call(m_proxy.get(), "AccessCamera", g_variant_new("(a{sv})", &options), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, reinterpret_cast<GAsyncReadyCallback>(+[](GDBusProxy* proxy, GAsyncResult* result, gpointer) {
-        GRefPtr finalResult = adoptGRef(g_dbus_proxy_call_finish(proxy, result, nullptr));
-    }), nullptr);
-}
-
-std::optional<int> DesktopPortalCamera::openCameraPipewireRemote()
-{
-    GRefPtr<GUnixFDList> fdList;
-    int fd = -1;
-    GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-    GUniqueOutPtr<GError> error;
-    GRefPtr result = adoptGRef(g_dbus_proxy_call_with_unix_fd_list_sync(m_proxy.get(), "OpenPipeWireRemote",
-        g_variant_new("(a{sv})", &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &fdList.outPtr(), nullptr, &error.outPtr()));
-    if (error) {
-        SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return { };
-    }
-
-    int index;
-    g_variant_get(result.get(), "(h)", &index);
-    fd = g_unix_fd_list_get(fdList.get(), index, &error.outPtr());
-    if (fd == -1) {
-        SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return { };
-    }
-    return fd;
-}
-
-std::optional<DesktopPortalScreenCast::ScreencastSession> DesktopPortalScreenCast::createScreencastSession()
-{
-    auto token = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
-    auto sessionToken = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
-    GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-    g_variant_builder_add(&options, "{sv}", "handle_token", g_variant_new_string(token.ascii().data()));
-    g_variant_builder_add(&options, "{sv}", "session_handle_token", g_variant_new_string(sessionToken.ascii().data()));
-
-    GUniqueOutPtr<GError> error;
-    GRefPtr result = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "CreateSession", g_variant_new("(a{sv})", &options),
-        G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &error.outPtr()));
-    if (error) {
-        SAFE_GST_PRINTERRLN("Unable to create a Deskop portal session: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return { };
-    }
-
-    GUniqueOutPtr<char> objectPathChars;
-    g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
-    auto objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
-    waitResponseSignal(toUTF8CStringView(objectPath));
-
-    auto sessionPath = makeStringByReplacingAll(objectPath.span(), "/request/"_s, "/session/"_s);
-    sessionPath = makeStringByReplacingAll(sessionPath, token, sessionToken);
-    return { ScreencastSession { WTF::move(sessionPath), m_proxy } };
 }
 
 void DesktopPortalScreenCast::closeSession(const String& path)
 {
-    GUniqueOutPtr<GError> error;
-    GRefPtr proxy = adoptGRef(g_dbus_proxy_new_for_bus_sync(G_BUS_TYPE_SESSION,
-        static_cast<GDBusProxyFlags>(G_DBUS_PROXY_FLAGS_DO_NOT_CONNECT_SIGNALS | G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES), nullptr,
-        "org.freedesktop.portal.Desktop", path.ascii().data(), "org.freedesktop.portal.Session", nullptr, &error.outPtr()));
-    if (error) {
-        SAFE_GST_PRINTERRLN("Unable to connect to the Desktop portal: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+    g_dbus_connection_call(m_connection.get(), portalName.characters(), path.utf8().legacyCStringPointer(), "org.freedesktop.portal.Session",
+        "Close", nullptr, nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
+}
+
+void DesktopPortalScreenCast::selectSource(Function<void(std::optional<PipeWireNodeData>&&)>&& callback)
+{
+    fail();
+    m_callback = WTF::move(callback);
+
+    auto sessionToken = createToken();
+    m_sessionPath = objectPath("session"_s, sessionToken);
+    request("CreateSession"_s, [&](auto& options) {
+        g_variant_builder_add(&options, "{sv}", "session_handle_token", gVariantNewString(sessionToken.utf8()));
+        return g_variant_new("(a{sv})", &options);
+    }, [this](auto&&) {
+        getProperty("version"_s, [this](auto&& version) {
+            selectSources(version && g_variant_is_of_type(version.get(), G_VARIANT_TYPE_UINT32) && g_variant_get_uint32(version.get()) >= 2);
+        });
+    });
+}
+
+void DesktopPortalScreenCast::selectSources(bool canEmbedCursor)
+{
+    request("SelectSources"_s, [&](auto& options) {
+        // FIXME: Maybe check this depending on the requested device type.
+        g_variant_builder_add(&options, "{sv}", "types", g_variant_new_uint32(PipeWireOutputType::Monitor | PipeWireOutputType::Window));
+        g_variant_builder_add(&options, "{sv}", "multiple", g_variant_new_boolean(false));
+        // FIXME: Should be checked in the constraints.
+        if (canEmbedCursor)
+            g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(2));
+        return gVariantNew("(oa{sv})", m_sessionPath.utf8(), &options);
+    }, [this](auto&&) {
+        start();
+    });
+}
+
+void DesktopPortalScreenCast::start()
+{
+    request("Start"_s, [&](auto& options) {
+        return gVariantNew("(osa{sv})", m_sessionPath.utf8(), "", &options);
+    }, [this](auto&& results) {
+        openStream(results.get());
+    });
+}
+
+void DesktopPortalScreenCast::openStream(GVariant* results)
+{
+    // The portal interface allows multiple streams but we care only about the first one.
+    GUniqueOutPtr<GVariantIter> iter;
+    GRefPtr<GVariant> stream;
+    if (g_variant_lookup(results, "streams", "a(ua{sv})", &iter.outPtr()))
+        stream = adoptGRef(g_variant_iter_next_value(iter.get()));
+    if (!stream) {
+        WTFLogAlways("Unable to retrieve display capture session data");
+        fail();
         return;
     }
-    auto dbusCallTimeout = 100_ms;
-    GRefPtr result = adoptGRef(g_dbus_proxy_call_sync(proxy.get(), "Close", nullptr, G_DBUS_CALL_FLAGS_NONE,
-        dbusCallTimeout.millisecondsAs<int>(), nullptr, &error.outPtr()));
-    if (error)
-        SAFE_GST_PRINTERRLN("Portal session could not be closed: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-}
 
-GRefPtr<GVariant> DesktopPortalScreenCast::ScreencastSession::selectSources(GVariantBuilder& options)
-{
-    auto token = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
-    g_variant_builder_add(&options, "{sv}", "handle_token", g_variant_new_string(token.ascii().data()));
+    uint32_t streamId;
+    GRefPtr<GVariant> streamOptions;
+    g_variant_get(stream.get(), "(u@a{sv})", &streamId, &streamOptions.outPtr());
+    // The person picks a monitor or a window in the portal; report what they picked.
+    uint32_t sourceType = PipeWireOutputType::Monitor;
+    g_variant_lookup(streamOptions.get(), "source_type", "u", &sourceType);
 
-    GUniqueOutPtr<GError> error;
-    GRefPtr result = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "SelectSources",
-        gVariantNew("(oa{sv})", m_path.ascii(), &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &error.outPtr()));
-    if (error) {
-        SAFE_GST_PRINTERRLN("SelectSources error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return nullptr;
-    }
-
-    return result;
-}
-
-GRefPtr<GVariant> DesktopPortalScreenCast::ScreencastSession::start()
-{
-    auto token = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
     GVariantBuilder options;
     g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-    g_variant_builder_add(&options, "{sv}", "handle_token", g_variant_new_string(token.ascii().data()));
-
-    GUniqueOutPtr<GError> error;
-    GRefPtr result = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "Start",
-        gVariantNew("(osa{sv})", m_path.ascii(), "", &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &error.outPtr()));
-    if (error) {
-        SAFE_GST_PRINTERRLN("Start error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return nullptr;
-    }
-    return result;
-}
-
-std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::openPipewireRemote()
-{
-    GRefPtr<GUnixFDList> fdList;
-    GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-    GUniqueOutPtr<GError> error;
-    GRefPtr result = adoptGRef(g_dbus_proxy_call_with_unix_fd_list_sync(m_proxy.get(), "OpenPipeWireRemote",
-        gVariantNew("(oa{sv})", m_path.ascii(), &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &fdList.outPtr(), nullptr, &error.outPtr()));
-    if (error) {
-        SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return { };
-    }
-
-    int index;
-    g_variant_get(result.get(), "(h)", &index);
-    int fd = g_unix_fd_list_get(fdList.get(), index, &error.outPtr());
-    if (fd == -1) {
-        SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-        return { };
-    }
-
-    auto nodeData = PipeWireNodeData(0);
-    nodeData.fd = fd;
-    nodeData.path = path();
-    nodeData.caps = adoptGRef(gst_caps_new_empty_simple("video/x-raw"));
-    gst_caps_set_features_simple(nodeData.caps.get(), gst_caps_features_new("memory:DMABuf", nullptr));
+    openPipeWireRemote(gVariantNew("(oa{sv})", m_sessionPath.utf8(), &options), [this, streamId, isWindow = sourceType == PipeWireOutputType::Window](int fd) {
+        auto nodeData = PipeWireNodeData(streamId);
+        nodeData.fd = fd;
+        nodeData.isWindow = isWindow;
+        nodeData.path = std::exchange(m_sessionPath, { });
+        nodeData.caps = adoptGRef(gst_caps_new_empty_simple("video/x-raw"));
+        gst_caps_set_features_simple(nodeData.caps.get(), gst_caps_features_new("memory:DMABuf", nullptr));
 
 #if GST_CHECK_VERSION(1, 24, 0)
-    auto fourcc = gst_video_dma_drm_fourcc_from_format(GST_VIDEO_FORMAT_BGRA);
-    auto drmFormat = GMallocString::unsafeAdoptFromUTF8(gst_video_dma_drm_fourcc_to_string(fourcc, 0));
-    gst_caps_set_simple(nodeData.caps.get(), "format", G_TYPE_STRING, "DMA_DRM", "drm-format", G_TYPE_STRING, drmFormat.utf8(), nullptr);
+        auto fourcc = gst_video_dma_drm_fourcc_from_format(GST_VIDEO_FORMAT_BGRA);
+        auto drmFormat = GMallocString::unsafeAdoptFromUTF8(gst_video_dma_drm_fourcc_to_string(fourcc, 0));
+        gst_caps_set_simple(nodeData.caps.get(), "format", G_TYPE_STRING, "DMA_DRM", "drm-format", G_TYPE_STRING, drmFormat.utf8(), nullptr);
 #endif
-    // Compositors without linear BGRA DMA-BUFs, such as umbriel on NVIDIA, still offer shared memory.
-    gst_caps_append(nodeData.caps.get(), gst_caps_from_string("video/x-raw, format=(string){ BGRx, BGRA, RGBx, RGBA }"));
-    return nodeData;
+        // Compositors without linear BGRA DMA-BUFs, such as umbriel on NVIDIA, still offer shared memory.
+        gst_caps_append(nodeData.caps.get(), gst_caps_from_string("video/x-raw, format=(string){ BGRx, BGRA, RGBx, RGBA }"));
+        std::exchange(m_callback, nullptr)(WTF::move(nodeData));
+    });
 }
 
 } // namespace WebCore

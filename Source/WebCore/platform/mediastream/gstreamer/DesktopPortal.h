@@ -23,78 +23,100 @@
 
 #include "PipeWireNodeData.h"
 #include <gio/gio.h>
-#include <wtf/CompletionHandler.h>
+#include <gio/gunixfdlist.h>
 #include <wtf/Forward.h>
-#include <wtf/HashMap.h>
-#include <wtf/RefCounted.h>
+#include <wtf/Function.h>
+#include <wtf/Noncopyable.h>
+#include <wtf/RefCountedAndCanMakeWeakPtr.h>
+#include <wtf/RunLoop.h>
 #include <wtf/glib/GRefPtr.h>
-#include <wtf/glib/WTFGType.h>
-#include <wtf/text/UTF8CStringView.h>
 #include <wtf/text/WTFString.h>
 
 namespace WebCore {
 
-class DesktopPortal : public RefCounted<DesktopPortal> {
+// One exchange with an xdg-desktop-portal interface at a time. Nothing here waits: a portal can take
+// seconds to reply, and the person takes as long as they like with its dialog.
+class DesktopPortal : public RefCountedAndCanMakeWeakPtr<DesktopPortal> {
     WTF_DEPRECATED_MAKE_FAST_ALLOCATED(DesktopPortal);
+    WTF_MAKE_NONCOPYABLE(DesktopPortal);
 public:
-    DesktopPortal(ASCIILiteral, GRefPtr<GDBusProxy>&&);
     virtual ~DesktopPortal();
 
-    GRefPtr<GVariant> getProperty(ASCIILiteral name);
-
-    using ResponseCallback = CompletionHandler<void(GVariant*)>;
-    void waitResponseSignal(UTF8CStringView objectPath, ResponseCallback&& = [](auto*) { });
-
-    void notifyResponse(GVariant* parameters);
-
 protected:
+    DesktopPortal(ASCIILiteral, GRefPtr<GDBusConnection>&&);
+
+    // Ends the exchange and answers its caller without a result.
+    virtual void fail() = 0;
+    // Forgets the exchange: no callback given to the functions below runs afterwards.
+    void stop();
+
+    // The reply is null when the portal refused the call or did not answer in time.
+    void getProperty(ASCIILiteral name, Function<void(GRefPtr<GVariant>&&)>&&);
+
+    using CreateParameters = Function<GVariant*(GVariantBuilder& options)>;
+    // Calls back with the results of a granted request. Any other outcome fails the exchange.
+    void request(ASCIILiteral method, NOESCAPE const CreateParameters&, Function<void(GRefPtr<GVariant>&&)>&&);
+    void openPipeWireRemote(GVariant* parameters, Function<void(int)>&&);
+
+    String objectPath(ASCIILiteral kind, const String& token) const;
+
+    const GRefPtr<GDBusConnection> m_connection;
+
+private:
+    using ReplyCallback = Function<void(GRefPtr<GVariant>&&, GRefPtr<GUnixFDList>&&)>;
+    void call(ASCIILiteral interfaceName, ASCIILiteral method, GVariant* parameters, ReplyCallback&&);
+    void didReceiveResponse(GVariant* parameters);
+    void stopWaitingForResponse();
+
     ASCIILiteral m_interfaceName;
-    GRefPtr<GDBusProxy> m_proxy;
-    ResponseCallback m_currentResponseCallback;
+    GRefPtr<GCancellable> m_cancellable;
+    String m_requestPath;
     unsigned m_responseSignalId { 0 };
+    Function<void(GRefPtr<GVariant>&&)> m_responseCallback;
 };
 
-class DesktopPortalCamera : public DesktopPortal {
+class DesktopPortalCamera final : public DesktopPortal {
     WTF_DEPRECATED_MAKE_FAST_ALLOCATED(DesktopPortalCamera);
 public:
     static RefPtr<DesktopPortalCamera> create();
+    ~DesktopPortalCamera();
 
-    bool isCameraPresent();
+    // Calls back without a descriptor when there is no camera or access was refused.
     void accessCamera(Function<void(std::optional<int>)>&&);
 
 private:
-    std::optional<int> openCameraPipewireRemote();
+    explicit DesktopPortalCamera(GRefPtr<GDBusConnection>&&);
 
-    DesktopPortalCamera(ASCIILiteral, GRefPtr<GDBusProxy>&&);
+    void fail() final;
+
+    Function<void(std::optional<int>)> m_callback;
 };
 
-class DesktopPortalScreenCast : public DesktopPortal {
+class DesktopPortalScreenCast final : public DesktopPortal {
     WTF_DEPRECATED_MAKE_FAST_ALLOCATED(DesktopPortalScreenCast);
 public:
-    static RefPtr<DesktopPortalScreenCast> create();
-
-    class ScreencastSession {
-    public:
-        ScreencastSession(String&& path, const GRefPtr<GDBusProxy>& proxy)
-            : m_path(WTF::move(path))
-            , m_proxy(proxy)
-        {
-        }
-        const String& path() const LIFETIME_BOUND { return m_path; }
-        GRefPtr<GVariant> selectSources(GVariantBuilder&);
-        GRefPtr<GVariant> start();
-        std::optional<PipeWireNodeData> openPipewireRemote();
-
-    private:
-        String m_path;
-        const GRefPtr<GDBusProxy>& m_proxy;
+    enum PipeWireOutputType : uint32_t {
+        Monitor = 1 << 0,
+        Window = 1 << 1
     };
 
-    std::optional<ScreencastSession> createScreencastSession();
+    static RefPtr<DesktopPortalScreenCast> create();
+    ~DesktopPortalScreenCast();
+
+    // Asks the person for a monitor or a window. Takes the place of an unanswered earlier request.
+    void selectSource(Function<void(std::optional<PipeWireNodeData>&&)>&&);
     void closeSession(const String& path);
 
 private:
-    DesktopPortalScreenCast(ASCIILiteral, GRefPtr<GDBusProxy>&&);
+    explicit DesktopPortalScreenCast(GRefPtr<GDBusConnection>&&);
+
+    void fail() final;
+    void selectSources(bool canEmbedCursor);
+    void start();
+    void openStream(GVariant* results);
+
+    Function<void(std::optional<PipeWireNodeData>&&)> m_callback;
+    String m_sessionPath;
 };
 
 } // namespace WebCore

@@ -132,15 +132,11 @@ public:
     void computeCaptureDevices(CompletionHandler<void()>&&) final;
     CaptureSourceOrError createDisplayCaptureSource(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*);
 
-    enum PipeWireOutputType {
-        Monitor = 1 << 0,
-        Window = 1 << 1
-    };
-
     void stopSource(const String& persistentID);
 
     // DisplayCaptureManager interface
     bool requiresCaptureDevicesEnumeration() const final { return true; }
+    void selectCaptureSource(CompletionHandler<void()>&&) final;
 
 private:
     GStreamerDisplayCaptureDeviceManager();

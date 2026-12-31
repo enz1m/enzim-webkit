@@ -24,12 +24,10 @@
 #if ENABLE(MEDIA_STREAM) && USE(GSTREAMER)
 #include "GStreamerCaptureDeviceManager.h"
 
+#include "GStreamerCommon.h"
 #include "GStreamerVideoCaptureSource.h"
 #include "PipeWireCaptureDevice.h"
 #include <wtf/UUID.h>
-#include <wtf/glib/GMallocString.h>
-#include <wtf/glib/GUniquePtr.h>
-#include <wtf/text/MakeString.h>
 
 namespace WebCore {
 
@@ -66,91 +64,28 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
         return GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
     }
 
+    return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
+}
+
+void GStreamerDisplayCaptureDeviceManager::selectCaptureSource(CompletionHandler<void()>&& callback)
+{
+    ensureGStreamerInitialized();
+
     if (!m_portal)
         m_portal = DesktopPortalScreenCast::create();
-    if (!m_portal)
-        return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
-
-    auto session = m_portal->createScreencastSession();
-    if (!session)
-        return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
-
-    // FIXME: Maybe check this depending on device.type().
-    auto outputType = GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Monitor | GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Window;
-
-    GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-    g_variant_builder_add(&options, "{sv}", "types", g_variant_new_uint32(static_cast<uint32_t>(outputType)));
-    g_variant_builder_add(&options, "{sv}", "multiple", g_variant_new_boolean(false));
-
-    if (auto version = m_portal->getProperty("version")) {
-        if (g_variant_get_uint32(version.get()) >= 2) {
-            // Enable embedded cursor. FIXME: Should be checked in the constraints.
-            g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(2));
-        }
+    if (!m_portal) {
+        callback();
+        return;
     }
 
-    auto result = session->selectSources(options);
-    if (!result)
-        return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
-
-    GUniqueOutPtr<char> objectPathChars;
-    g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
-    auto objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
-    m_portal->waitResponseSignal(toUTF8CStringView(objectPath));
-
-    result = session->start();
-    if (!result)
-        return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
-
-    std::optional<uint32_t> nodeId;
-    auto deviceType = device.type();
-    g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
-    objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
-    m_portal->waitResponseSignal(toUTF8CStringView(objectPath), [&nodeId, &deviceType](GVariant* parameters) mutable {
-        uint32_t portalResponse;
-        GRefPtr<GVariant> responseData;
-        g_variant_get(parameters, "(u@a{sv})", &portalResponse, &responseData.outPtr());
-
-        if (portalResponse) {
-            WTFLogAlways("User cancelled the Start request or an unknown error happened");
-            return;
+    m_portal->selectSource([this, callback = WTF::move(callback)](auto&& nodeData) mutable {
+        if (nodeData) {
+            // The devices may have been enumerated again while the person was choosing.
+            computeCaptureDevices([] { });
+            m_sessions.add(m_devices.first().persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
         }
-
-        // The portal interface allows multiple streams but we care only about the first one.
-        GUniqueOutPtr<GVariantIter> iter;
-        if (g_variant_lookup(responseData.get(), "streams", "a(ua{sv})", &iter.outPtr())) {
-            GRefPtr variant = adoptGRef(g_variant_iter_next_value(iter.get()));
-            if (!variant) {
-                WTFLogAlways("Stream list is empty");
-                return;
-            }
-
-            uint32_t streamId;
-            GRefPtr<GVariant> options;
-            g_variant_get(variant.get(), "(u@a{sv})", &streamId, &options.outPtr());
-            nodeId = streamId;
-            // The person picks a monitor or a window in the portal; report what they picked.
-            uint32_t sourceType;
-            if (g_variant_lookup(options.get(), "source_type", "u", &sourceType))
-                deviceType = sourceType == static_cast<uint32_t>(PipeWireOutputType::Window) ? CaptureDevice::DeviceType::Window : CaptureDevice::DeviceType::Screen;
-        }
+        callback();
     });
-
-    if (!nodeId) {
-        WTFLogAlways("Unable to retrieve display capture session data");
-        return CaptureSourceOrError({ { } , MediaAccessDenialReason::PermissionDenied });
-    }
-
-    auto nodeData = session->openPipewireRemote();
-    if (!nodeData)
-        return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
-
-    nodeData->objectId = *nodeId;
-    nodeData->isWindow = deviceType == CaptureDevice::DeviceType::Window;
-    PipeWireCaptureDevice pipewireCaptureDevice { *nodeData, device.persistentId(), deviceType, device.label(), device.groupId() };
-    m_sessions.add(device.persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
-    return GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
 }
 
 void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID)
@@ -158,8 +93,8 @@ void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID
     if (!m_portal) [[unlikely]]
         return;
 
-    auto session = m_sessions.take(persistentID);
-    m_portal->closeSession(session->path);
+    if (auto session = m_sessions.take(persistentID))
+        m_portal->closeSession(session->path);
 }
 
 } // namespace WebCore
