@@ -137,6 +137,8 @@ public:
     // DisplayCaptureManager interface
     bool requiresCaptureDevicesEnumeration() const final { return true; }
     void selectCaptureSource(CompletionHandler<void()>&&) final;
+    void discardCaptureSource(const String& persistentID) final;
+    void setRequestingSite(String&& site) final { m_requestingSite = WTF::move(site); }
 
 private:
     GStreamerDisplayCaptureDeviceManager();
@@ -146,6 +148,7 @@ private:
 
     HashMap<String, std::unique_ptr<PipeWireNodeData>> m_sessions;
     RefPtr<DesktopPortalScreenCast> m_portal;
+    String m_requestingSite;
 };
 
 } // namespace WebCore

@@ -78,7 +78,7 @@ void GStreamerDisplayCaptureDeviceManager::selectCaptureSource(CompletionHandler
         return;
     }
 
-    m_portal->selectSource([this, callback = WTF::move(callback)](auto&& nodeData) mutable {
+    m_portal->selectSource(std::exchange(m_requestingSite, { }), [this, callback = WTF::move(callback)](auto&& nodeData) mutable {
         if (nodeData) {
             // The devices may have been enumerated again while the person was choosing.
             computeCaptureDevices([] { });
@@ -86,6 +86,14 @@ void GStreamerDisplayCaptureDeviceManager::selectCaptureSource(CompletionHandler
         }
         callback();
     });
+}
+
+void GStreamerDisplayCaptureDeviceManager::discardCaptureSource(const String& persistentID)
+{
+    if (!persistentID.isEmpty())
+        stopSource(persistentID);
+    else if (RefPtr portal = m_portal)
+        portal->cancel();
 }
 
 void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID)

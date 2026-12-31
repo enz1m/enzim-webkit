@@ -315,8 +315,14 @@ void RealtimeMediaSourceCenter::validateRequestConstraints(ValidateHandler&& val
     bool shouldEnumerateMicrophone = request.audioConstraints.isValid;
     bool shouldEnumerateSpeakers = false;
     enumerateDevices(shouldEnumerateCamera, shouldEnumerateDisplay, shouldEnumerateMicrophone, shouldEnumerateSpeakers, [this, protectedThis = Ref { *this }, isDisplayRequest, validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
-        CompletionHandler<void()> validate = [this, protectedThis = WTF::move(protectedThis), validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
-            validateHandler(validateRequestConstraintsAfterEnumeration(request, deviceIdentifierHashSalts));
+        CompletionHandler<void()> validate = [this, protectedThis = WTF::move(protectedThis), isDisplayRequest, validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
+            auto result = validateRequestConstraintsAfterEnumeration(request, deviceIdentifierHashSalts);
+            if (isDisplayRequest && !result) {
+                auto& manager = displayCaptureFactory().displayCaptureDeviceManager();
+                for (auto& device : manager.captureDevices())
+                    manager.discardCaptureSource(device.persistentId());
+            }
+            validateHandler(WTF::move(result));
         };
         if (isDisplayRequest && request.videoConstraints.isValid)
             displayCaptureFactory().displayCaptureDeviceManager().selectCaptureSource(WTF::move(validate));

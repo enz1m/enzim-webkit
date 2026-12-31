@@ -31,6 +31,7 @@
 #include "UserMediaCaptureManagerMessages.h"
 #include "WebProcess.h"
 #include <WebCore/CaptureDeviceWithCapabilities.h>
+#include <WebCore/DisplayCaptureManager.h>
 #include <WebCore/MediaDeviceHashSalts.h>
 #include <WebCore/MediaStreamRequest.h>
 #include <wtf/TZoneMallocInlines.h>
@@ -61,9 +62,16 @@ void UserMediaCaptureManager::deref() const
     m_process->deref();
 }
 
-void UserMediaCaptureManager::validateUserMediaRequestConstraints(const WebCore::MediaStreamRequest& request, WebCore::MediaDeviceHashSalts&& deviceIdentifierHashSalts, WebCore::RealtimeMediaSourceCenter::ValidateHandler&& validateHandler)
+void UserMediaCaptureManager::validateUserMediaRequestConstraints(const WebCore::MediaStreamRequest& request, String&& site, WebCore::MediaDeviceHashSalts&& deviceIdentifierHashSalts, WebCore::RealtimeMediaSourceCenter::ValidateHandler&& validateHandler)
 {
+    if (request.type != MediaStreamRequest::Type::UserMedia)
+        RealtimeMediaSourceCenter::singleton().displayCaptureFactory().displayCaptureDeviceManager().setRequestingSite(WTF::move(site));
     RealtimeMediaSourceCenter::singleton().validateRequestConstraints(WTF::move(validateHandler), request, WTF::move(deviceIdentifierHashSalts));
+}
+
+void UserMediaCaptureManager::discardDisplay(const String& persistentID)
+{
+    RealtimeMediaSourceCenter::singleton().displayCaptureFactory().displayCaptureDeviceManager().discardCaptureSource(persistentID);
 }
 
 void UserMediaCaptureManager::getMediaStreamDevices(bool revealIdsAndLabels, GetMediaStreamDevicesCallback&& completionHandler)

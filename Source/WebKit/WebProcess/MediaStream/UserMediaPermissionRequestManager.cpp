@@ -30,12 +30,14 @@
 #include "WebPageProxyMessages.h"
 #include <WebCore/CaptureDevice.h>
 #include <WebCore/CaptureDeviceWithCapabilities.h>
+#include <WebCore/DisplayCaptureManager.h>
 #include <WebCore/DocumentPage.h>
 #include <WebCore/FrameDestructionObserverInlines.h>
 #include <WebCore/FrameLoader.h>
 #include <WebCore/LocalFrame.h>
 #include <WebCore/MediaConstraints.h>
 #include <WebCore/Page.h>
+#include <WebCore/RealtimeMediaSourceCenter.h>
 #include <WebCore/SecurityOrigin.h>
 #include <WebCore/SecurityOriginData.h>
 #include <wtf/TZoneMallocInlines.h>
@@ -136,6 +138,11 @@ void UserMediaPermissionRequestManager::userMediaAccessWasGranted(UserMediaReque
 {
     auto request = m_ongoingUserMediaRequests.take(requestID);
     if (!request) {
+#if USE(GLIB)
+        // The document that asked for a display went away while the person was choosing.
+        if (videoDevice.type() == CaptureDevice::DeviceType::Screen || videoDevice.type() == CaptureDevice::DeviceType::Window)
+            RealtimeMediaSourceCenter::singleton().displayCaptureFactory().displayCaptureDeviceManager().discardCaptureSource(videoDevice.persistentId());
+#endif
         completionHandler();
         return;
     }

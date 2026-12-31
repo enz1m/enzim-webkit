@@ -190,6 +190,9 @@ private:
     static void requestSystemValidation(const WebPageProxy&, UserMediaPermissionRequestProxy&, CompletionHandler<void(bool)>&&);
 
     void validateUserMediaRequestConstraints(WebCore::RealtimeMediaSourceCenter::ValidateHandler&&, WebCore::MediaDeviceHashSalts&&);
+#if USE(GLIB)
+    void chooseDisplay(UserMediaPermissionRequestProxy&);
+#endif
 #endif
 
     bool mockCaptureDevicesEnabled() const;

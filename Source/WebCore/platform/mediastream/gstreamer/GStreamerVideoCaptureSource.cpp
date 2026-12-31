@@ -156,11 +156,7 @@ GStreamerVideoCaptureSource::~GStreamerVideoCaptureSource()
     if (!m_capturer->pipeline())
         return;
     m_capturer->stop();
-
-    if (m_capturer->isCapturingDisplay()) {
-        auto& manager = GStreamerDisplayCaptureDeviceManager::singleton();
-        manager.stopSource(persistentID());
-    }
+    closeDisplaySession();
 
     auto& singleton = GStreamerVideoCaptureDeviceManager::singleton();
     singleton.unregisterCapturer(*m_capturer);
@@ -254,6 +250,19 @@ void GStreamerVideoCaptureSource::stopProducingData()
     GST_INFO("Reset height and width after stopping source");
     setSize({ 0, 0 });
     m_capturer->stop();
+}
+
+void GStreamerVideoCaptureSource::didEnd()
+{
+    RealtimeVideoCaptureSource::didEnd();
+    // Scripts can hold an ended track for long, and the desktop would show the screen as shared.
+    closeDisplaySession();
+}
+
+void GStreamerVideoCaptureSource::closeDisplaySession()
+{
+    if (m_capturer->isCapturingDisplay())
+        GStreamerDisplayCaptureDeviceManager::singleton().stopSource(persistentID());
 }
 
 const RealtimeMediaSourceCapabilities& GStreamerVideoCaptureSource::capabilities()

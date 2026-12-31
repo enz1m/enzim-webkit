@@ -564,8 +564,8 @@ void webkitWebViewMediaCaptureStateDidChange(WebKitWebView* webView, WebCore::Me
         g_object_notify_by_pspec(G_OBJECT(webView), sObjProperties[PROP_MICROPHONE_CAPTURE_STATE]);
     if (mediaStateFlags.containsAny(WebCore::MediaProducer::VideoCaptureMask))
         g_object_notify_by_pspec(G_OBJECT(webView), sObjProperties[PROP_CAMERA_CAPTURE_STATE]);
-    if (mediaStateFlags.containsAny(WebCore::MediaProducer::DisplayCaptureMask))
-        g_object_notify_by_pspec(G_OBJECT(webView), sObjProperties[PROP_DISPLAY_CAPTURE_STATE]);
+    // Sharing can end while the camera or the microphone stays on.
+    g_object_notify_by_pspec(G_OBJECT(webView), sObjProperties[PROP_DISPLAY_CAPTURE_STATE]);
 }
 
 
@@ -5983,6 +5983,7 @@ static void webkitWebViewConfigureMediaCapture(WebKitWebView* webView, WebCore::
                 g_object_notify_by_pspec(G_OBJECT(webView), sObjProperties[PROP_MICROPHONE_CAPTURE_STATE]);
                 break;
             case WebCore::MediaProducerMediaCaptureKind::Display:
+                g_object_notify_by_pspec(G_OBJECT(webView), sObjProperties[PROP_DISPLAY_CAPTURE_STATE]);
                 break;
             case WebCore::MediaProducerMediaCaptureKind::Camera:
                 g_object_notify_by_pspec(G_OBJECT(webView), sObjProperties[PROP_CAMERA_CAPTURE_STATE]);
@@ -6004,6 +6005,7 @@ static void webkitWebViewConfigureMediaCapture(WebKitWebView* webView, WebCore::
             break;
         case WebCore::MediaProducerMediaCaptureKind::Display:
             mutedState.remove(WebCore::MediaProducer::MutedState::ScreenCaptureIsMuted);
+            mutedState.remove(WebCore::MediaProducer::MutedState::WindowCaptureIsMuted);
             break;
         case WebCore::MediaProducerMediaCaptureKind::SystemAudio:
         case WebCore::MediaProducerMediaCaptureKind::EveryKind:
@@ -6022,6 +6024,7 @@ static void webkitWebViewConfigureMediaCapture(WebKitWebView* webView, WebCore::
             break;
         case WebCore::MediaProducerMediaCaptureKind::Display:
             mutedState.add(WebCore::MediaProducer::MutedState::ScreenCaptureIsMuted);
+            mutedState.add(WebCore::MediaProducer::MutedState::WindowCaptureIsMuted);
             break;
         case WebCore::MediaProducerMediaCaptureKind::SystemAudio:
         case WebCore::MediaProducerMediaCaptureKind::EveryKind:
@@ -6141,9 +6144,9 @@ void webkit_web_view_set_microphone_capture_state(WebKitWebView* webView, WebKit
 WebKitMediaCaptureState webkit_web_view_get_display_capture_state(WebKitWebView* webView)
 {
     auto state = getPage(webView).reportedMediaState();
-    if (state & WebCore::MediaProducer::MediaState::HasActiveScreenCaptureDevice)
+    if (state.containsAny(WebCore::MediaProducer::ActiveDisplayCaptureMask))
         return WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE;
-    if (state & WebCore::MediaProducer::MediaState::HasMutedScreenCaptureDevice)
+    if (state.containsAny(WebCore::MediaProducer::MutedDisplayCaptureMask))
         return WEBKIT_MEDIA_CAPTURE_STATE_MUTED;
     return WEBKIT_MEDIA_CAPTURE_STATE_NONE;
 }

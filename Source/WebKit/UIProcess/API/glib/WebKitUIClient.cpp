@@ -25,6 +25,7 @@
 #include "DrawingAreaProxy.h"
 #include "GeolocationPermissionRequestProxy.h"
 #include "NotificationPermissionRequest.h"
+#include "UserMediaPermissionRequestProxy.h"
 #include "WebFrameProxy.h"
 #include "WebKitDeviceInfoPermissionRequestPrivate.h"
 #include "WebKitFileChooserRequestPrivate.h"
@@ -359,6 +360,9 @@ private:
         if (RefPtr mainFrame = page.mainFrame(); mainFrame && userMediaDocumentOrigin.securityOrigin() == frame.securityOrigin()->data()
             && topLevelDocumentOrigin.securityOrigin() == mainFrame->securityOrigin()->data())
             attachPermissionOrigins(G_OBJECT(userMediaPermissionRequest.get()), frame.securityOrigin()->data(), mainFrame->securityOrigin()->data());
+        // Lets the application leave the question to the desktop's dialog when that names the site.
+        if (auto site = permissionRequest.siteForDisplayDialog(); !site.isEmpty())
+            g_object_set_data_full(G_OBJECT(userMediaPermissionRequest.get()), "enzui-display-site-v1", g_strdup(site.utf8().legacyCStringPointer()), g_free);
 #endif
         webkitWebViewMakePermissionRequest(m_webView, WEBKIT_PERMISSION_REQUEST(userMediaPermissionRequest.get()));
     }

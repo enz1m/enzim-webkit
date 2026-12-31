@@ -304,6 +304,13 @@ void UserMediaPermissionRequestManagerProxy::grantRequest(UserMediaPermissionReq
 #if ENABLE(MEDIA_STREAM)
     ALWAYS_LOG(LOGIDENTIFIER, request.userMediaID() ? request.userMediaID()->toUInt64() : 0, ", video: ", request.videoDevice().label(), ", audio: ", request.audioDevice().label());
 
+#if USE(GLIB)
+    if (request.requiresDisplayCapture() && !request.hasVideoDevice()) {
+        chooseDisplay(request);
+        return;
+    }
+#endif
+
     if (auto callback = request.decisionCompletionHandler()) {
         page->willStartCapture(request, [callback = WTF::move(callback)]() mutable {
             callback(true);
@@ -709,6 +716,14 @@ void UserMediaPermissionRequestManagerProxy::processUserMediaPermissionRequest()
         };
 
         protectedThis->syncWithWebCorePrefs();
+
+#if USE(GLIB)
+        // Validating opens the desktop's dialog, which follows the application's decision.
+        if (request->requiresDisplayCapture() && !protectedThis->mockCaptureDevicesEnabled()) {
+            validateHandler(WebCore::RealtimeMediaSourceCenter::ValidDevices { { }, { } });
+            return;
+        }
+#endif
 
         auto& realtimeMediaSourceCenter = RealtimeMediaSourceCenter::singleton();
         if (realtimeMediaSourceCenter.displayCaptureFactory().displayCaptureDeviceManager().requiresCaptureDevicesEnumeration() || !request->requiresDisplayCapture())

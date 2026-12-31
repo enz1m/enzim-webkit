@@ -26,10 +26,12 @@
 #include "GStreamerCommon.h"
 #include <gst/video/video-format.h>
 #include <optional>
+#include <wtf/HexNumber.h>
 #include <wtf/WeakRandomNumber.h>
 #include <wtf/glib/GLibExtras.h>
 #include <wtf/glib/GMallocString.h>
 #include <wtf/glib/GUniquePtr.h>
+#include <wtf/text/StringBuilder.h>
 
 #if GST_CHECK_VERSION(1, 24, 0)
 #include <gst/video/video-info-dma.h>
@@ -53,9 +55,21 @@ static GRefPtr<GDBusConnection> sessionBus()
     return connection;
 }
 
-static String createToken()
+String DesktopPortal::createToken()
 {
     return makeString("WebKit"_s, weakRandomNumber<uint32_t>());
+}
+
+// Portals drop options they do not know, but the token reaches the desktop as part of the request's
+// path. It holds only letters, digits and underscores.
+static String createTokenNamingSite(const String& site)
+{
+    StringBuilder token;
+    token.append("enzim_site_"_s);
+    for (auto byte : site.utf8().span())
+        token.append(hex(static_cast<unsigned char>(byte), 2, Lowercase));
+    token.append('_', weakRandomNumber<uint32_t>());
+    return token.toString();
 }
 
 DesktopPortal::DesktopPortal(ASCIILiteral interfaceName, GRefPtr<GDBusConnection>&& connection)
@@ -133,9 +147,8 @@ void DesktopPortal::getProperty(ASCIILiteral name, Function<void(GRefPtr<GVarian
     });
 }
 
-void DesktopPortal::request(ASCIILiteral method, NOESCAPE const CreateParameters& createParameters, Function<void(GRefPtr<GVariant>&&)>&& callback)
+void DesktopPortal::request(ASCIILiteral method, NOESCAPE const CreateParameters& createParameters, Function<void(GRefPtr<GVariant>&&)>&& callback, const String& token)
 {
-    auto token = createToken();
     m_requestPath = objectPath("request"_s, token);
     m_responseCallback = WTF::move(callback);
     // Listen before asking, so that an immediate response is not missed.
@@ -276,9 +289,10 @@ void DesktopPortalScreenCast::closeSession(const String& path)
         "Close", nullptr, nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
 }
 
-void DesktopPortalScreenCast::selectSource(Function<void(std::optional<PipeWireNodeData>&&)>&& callback)
+void DesktopPortalScreenCast::selectSource(String&& site, Function<void(std::optional<PipeWireNodeData>&&)>&& callback)
 {
     fail();
+    m_site = WTF::move(site);
     m_callback = WTF::move(callback);
 
     auto sessionToken = createToken();
@@ -305,7 +319,7 @@ void DesktopPortalScreenCast::selectSources(bool canEmbedCursor)
         return gVariantNew("(oa{sv})", m_sessionPath.utf8(), &options);
     }, [this](auto&&) {
         start();
-    });
+    }, m_site.isEmpty() ? createToken() : createTokenNamingSite(m_site));
 }
 
 void DesktopPortalScreenCast::start()

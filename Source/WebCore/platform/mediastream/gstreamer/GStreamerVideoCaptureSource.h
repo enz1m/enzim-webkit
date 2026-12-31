@@ -66,6 +66,7 @@ protected:
     virtual ~GStreamerVideoCaptureSource();
     void startProducingData() final;
     void stopProducingData() final;
+    void didEnd() final;
     bool canResizeVideoFrames() const final { return true; }
     void generatePresets() final;
     void setSizeFrameRateAndZoom(const VideoPresetConstraints&) final;
@@ -78,6 +79,7 @@ protected:
 private:
     bool isCaptureSource() const final { return true; }
     void settingsDidChange(OptionSet<RealtimeMediaSourceSettings::Flag>) final;
+    void closeDisplaySession();
 
     const RefPtr<GStreamerVideoCapturer> m_capturer;
     CaptureDevice::DeviceType m_deviceType;

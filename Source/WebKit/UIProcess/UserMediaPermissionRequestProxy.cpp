@@ -70,6 +70,16 @@ UserMediaPermissionRequestManagerProxy* UserMediaPermissionRequestProxy::manager
     return m_manager.get();
 }
 
+#if USE(GLIB)
+String UserMediaPermissionRequestProxy::siteForDisplayDialog() const
+{
+    Ref origin = m_topLevelDocumentSecurityOrigin;
+    if (!requiresDisplayCapture() || !origin->isSameOriginAs(m_userMediaDocumentSecurityOrigin) || !origin->isHTTPFamily())
+        return { };
+    return origin->host();
+}
+#endif
+
 bool UserMediaPermissionRequestProxy::willUseEchoCancellation() const
 {
 #if ENABLE(MEDIA_STREAM)
@@ -120,6 +130,11 @@ void UserMediaPermissionRequestProxy::allow()
         return;
 
     manager->grantRequest(*this);
+#if USE(GLIB)
+    // The person has yet to choose in the desktop's dialog, which allows the request again.
+    if (requiresDisplayCapture() && !hasVideoDevice())
+        return;
+#endif
     invalidate();
 }
 
@@ -139,6 +154,10 @@ void UserMediaPermissionRequestProxy::invalidate()
 #if ENABLE(MEDIA_STREAM)
     if (manager)
         manager->delegateDecisionEnded(*this);
+#endif
+#if USE(GLIB)
+    if (auto discardDisplayChoice = std::exchange(m_discardDisplayChoice, nullptr))
+        discardDisplayChoice();
 #endif
 
     if (m_decisionCompletionHandler)

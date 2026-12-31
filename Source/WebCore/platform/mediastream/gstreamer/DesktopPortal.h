@@ -55,9 +55,10 @@ protected:
 
     using CreateParameters = Function<GVariant*(GVariantBuilder& options)>;
     // Calls back with the results of a granted request. Any other outcome fails the exchange.
-    void request(ASCIILiteral method, NOESCAPE const CreateParameters&, Function<void(GRefPtr<GVariant>&&)>&&);
+    void request(ASCIILiteral method, NOESCAPE const CreateParameters&, Function<void(GRefPtr<GVariant>&&)>&&, const String& token = createToken());
     void openPipeWireRemote(GVariant* parameters, Function<void(int)>&&);
 
+    static String createToken();
     String objectPath(ASCIILiteral kind, const String& token) const;
 
     const GRefPtr<GDBusConnection> m_connection;
@@ -103,8 +104,10 @@ public:
     static RefPtr<DesktopPortalScreenCast> create();
     ~DesktopPortalScreenCast();
 
-    // Asks the person for a monitor or a window. Takes the place of an unanswered earlier request.
-    void selectSource(Function<void(std::optional<PipeWireNodeData>&&)>&&);
+    // Asks the person for a monitor or a window, naming the site if there is one. Takes the place of an unanswered earlier request.
+    void selectSource(String&& site, Function<void(std::optional<PipeWireNodeData>&&)>&&);
+    // Withdraws the unanswered request, if there is one.
+    void cancel() { fail(); }
     void closeSession(const String& path);
 
 private:
@@ -117,6 +120,7 @@ private:
 
     Function<void(std::optional<PipeWireNodeData>&&)> m_callback;
     String m_sessionPath;
+    String m_site;
 };
 
 } // namespace WebCore

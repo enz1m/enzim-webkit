@@ -65,6 +65,11 @@ public:
     bool requiresDisplayCapture() const { return m_request.type == WebCore::MediaStreamRequest::Type::DisplayMedia || m_request.type == WebCore::MediaStreamRequest::Type::DisplayMediaWithAudio; }
     bool requiresDisplayCaptureWithAudio() const { return m_request.type == WebCore::MediaStreamRequest::Type::DisplayMediaWithAudio; }
     bool willUseEchoCancellation() const;
+#if USE(GLIB)
+    // The site the desktop's dialog names. An embedded page of another origin has none: its name
+    // alone would hide the page that embeds it.
+    String siteForDisplayDialog() const;
+#endif
 
     void setEligibleVideoDevices(Vector<WebCore::CaptureDevice>&& devices) { m_eligibleVideoDevices = WTF::move(devices); }
     void setEligibleAudioDevices(Vector<WebCore::CaptureDevice>&& devices) { m_eligibleAudioDevices = WTF::move(devices); }
@@ -101,6 +106,11 @@ public:
     bool isUserGesturePriviledged() const { return m_request.isUserGesturePriviledged; }
 #endif
 
+#if USE(GLIB)
+    // Runs if the request ends while the person is choosing a display. Null once the choice is made.
+    void setDiscardDisplayChoice(Function<void()>&& callback) { m_discardDisplayChoice = WTF::move(callback); }
+#endif
+
     CompletionHandler<void(bool)> decisionCompletionHandler() { return std::exchange(m_decisionCompletionHandler, { }); }
     void setBeforeStartingCaptureCallback(Function<void()>&& callback) { m_beforeStartingCaptureCallback = WTF::move(callback); }
     Function<void()> beforeStartingCaptureCallback() { return std::exchange(m_beforeStartingCaptureCallback, { }); }
@@ -124,6 +134,9 @@ private:
     WebCore::MediaDeviceHashSalts m_deviceIdentifierHashSalts;
     CompletionHandler<void(bool)> m_decisionCompletionHandler;
     Function<void()> m_beforeStartingCaptureCallback;
+#if USE(GLIB)
+    Function<void()> m_discardDisplayChoice;
+#endif
 };
 
 String convertEnumerationToString(UserMediaPermissionRequestProxy::UserMediaAccessDenialReason);

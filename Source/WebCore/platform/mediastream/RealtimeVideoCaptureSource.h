@@ -81,6 +81,7 @@ protected:
     bool mutedForPhotoCapture() const { return m_mutedForPhotoCapture; }
 
     bool canBePowerEfficient();
+    void didEnd() override;
 
 private:
     struct CaptureSizeFrameRateAndZoom {
@@ -116,7 +117,6 @@ private:
 
     void dispatchNextOperation();
     void applyConstraints(const MediaConstraints&, ApplyConstraintsHandler&&) override;
-    void didEnd() override;
 
 #if !RELEASE_LOG_DISABLED
     ASCIILiteral logClassName() const override { return "RealtimeVideoCaptureSource"_s; }
