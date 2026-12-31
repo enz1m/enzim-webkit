@@ -256,21 +256,37 @@ void DesktopPortalCamera::accessCamera(Function<void(std::optional<int>)>&& call
     });
 }
 
-RefPtr<DesktopPortalScreenCast> DesktopPortalScreenCast::create()
+RefPtr<DesktopPortalScreenCast> DesktopPortalScreenCast::create(Function<void(const String&)>&& didCloseSession)
 {
     auto connection = sessionBus();
     if (!connection)
         return nullptr;
-    return adoptRef(*new DesktopPortalScreenCast(WTF::move(connection)));
+    return adoptRef(*new DesktopPortalScreenCast(WTF::move(connection), WTF::move(didCloseSession)));
 }
 
-DesktopPortalScreenCast::DesktopPortalScreenCast(GRefPtr<GDBusConnection>&& connection)
+DesktopPortalScreenCast::DesktopPortalScreenCast(GRefPtr<GDBusConnection>&& connection, Function<void(const String&)>&& didCloseSession)
     : DesktopPortal("org.freedesktop.portal.ScreenCast"_s, WTF::move(connection))
+    , m_didCloseSession(WTF::move(didCloseSession))
 {
+    m_closedSignalId = g_dbus_connection_signal_subscribe(m_connection.get(), portalName.characters(), "org.freedesktop.portal.Session",
+        "Closed", nullptr, nullptr, G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE, [](GDBusConnection*, const char*, const char* path, const char*, const char*, GVariant*, gpointer userData) {
+            Ref { *static_cast<DesktopPortalScreenCast*>(userData) }->sessionClosed(String::fromUTF8(path));
+        }, this, nullptr);
 }
 
 DesktopPortalScreenCast::~DesktopPortalScreenCast()
 {
+    g_dbus_connection_signal_unsubscribe(m_connection.get(), m_closedSignalId);
+    fail();
+}
+
+void DesktopPortalScreenCast::sessionClosed(String&& path)
+{
+    if (path != m_sessionPath) {
+        m_didCloseSession(path);
+        return;
+    }
+    m_sessionPath = { };
     fail();
 }
 

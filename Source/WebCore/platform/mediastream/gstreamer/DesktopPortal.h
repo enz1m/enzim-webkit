@@ -101,7 +101,8 @@ public:
         Window = 1 << 1
     };
 
-    static RefPtr<DesktopPortalScreenCast> create();
+    // Calls back with the path of a session that the desktop ended after it was handed out.
+    static RefPtr<DesktopPortalScreenCast> create(Function<void(const String&)>&& didCloseSession);
     ~DesktopPortalScreenCast();
 
     // Asks the person for a monitor or a window, naming the site if there is one. Takes the place of an unanswered earlier request.
@@ -111,13 +112,16 @@ public:
     void closeSession(const String& path);
 
 private:
-    explicit DesktopPortalScreenCast(GRefPtr<GDBusConnection>&&);
+    DesktopPortalScreenCast(GRefPtr<GDBusConnection>&&, Function<void(const String&)>&&);
 
     void fail() final;
+    void sessionClosed(String&& path);
     void selectSources(bool canEmbedCursor);
     void start();
     void openStream(GVariant* results);
 
+    const Function<void(const String&)> m_didCloseSession;
+    unsigned m_closedSignalId { 0 };
     Function<void(std::optional<PipeWireNodeData>&&)> m_callback;
     String m_sessionPath;
     String m_site;

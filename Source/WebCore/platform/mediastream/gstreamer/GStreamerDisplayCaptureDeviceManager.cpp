@@ -59,9 +59,11 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
 {
     const auto it = m_sessions.find(device.persistentId());
     if (it != m_sessions.end()) {
-        auto& node = it->value;
-        PipeWireCaptureDevice pipewireCaptureDevice { *node, device.persistentId(), node->isWindow ? CaptureDevice::DeviceType::Window : device.type(), device.label(), device.groupId() };
-        return GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
+        auto& session = *it->value;
+        PipeWireCaptureDevice pipewireCaptureDevice { session.node, device.persistentId(), session.node.isWindow ? CaptureDevice::DeviceType::Window : device.type(), device.label(), device.groupId() };
+        auto result = GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
+        session.source = result.captureSource.get();
+        return result;
     }
 
     return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
@@ -72,7 +74,7 @@ void GStreamerDisplayCaptureDeviceManager::selectCaptureSource(CompletionHandler
     ensureGStreamerInitialized();
 
     if (!m_portal)
-        m_portal = DesktopPortalScreenCast::create();
+        m_portal = DesktopPortalScreenCast::create([this](auto& path) { sessionClosed(path); });
     if (!m_portal) {
         callback();
         return;
@@ -82,7 +84,7 @@ void GStreamerDisplayCaptureDeviceManager::selectCaptureSource(CompletionHandler
         if (nodeData) {
             // The devices may have been enumerated again while the person was choosing.
             computeCaptureDevices([] { });
-            m_sessions.add(m_devices.first().persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
+            m_sessions.add(m_devices.first().persistentId(), makeUnique<Session>(WTF::move(*nodeData)));
         }
         callback();
     });
@@ -102,7 +104,21 @@ void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID
         return;
 
     if (auto session = m_sessions.take(persistentID))
-        m_portal->closeSession(session->path);
+        m_portal->closeSession(session->node.path);
+}
+
+void GStreamerDisplayCaptureDeviceManager::sessionClosed(const String& path)
+{
+    // The desktop ends a share when the shared window goes away or the person stops it there.
+    for (auto& [sourceId, session] : m_sessions) {
+        if (session->node.path != path)
+            continue;
+        RefPtr source = session->source.get();
+        m_sessions.remove(sourceId);
+        if (source)
+            static_cast<GStreamerVideoCaptureSource&>(*source).displaySessionClosed();
+        return;
+    }
 }
 
 } // namespace WebCore

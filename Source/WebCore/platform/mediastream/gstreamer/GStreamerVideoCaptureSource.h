@@ -52,6 +52,7 @@ public:
 
     GstElement* pipeline() { return m_capturer->pipeline(); }
     GStreamerCapturer* capturer() { return m_capturer.get(); }
+    void displaySessionClosed() { end(); }
 
     // GStreamerCapturerObserver
     void sourceCapsChanged(const GstCaps*) final;

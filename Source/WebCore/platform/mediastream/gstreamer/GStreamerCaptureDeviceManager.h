@@ -141,12 +141,20 @@ public:
     void setRequestingSite(String&& site) final { m_requestingSite = WTF::move(site); }
 
 private:
+    struct Session {
+        WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(Session);
+        PipeWireNodeData node;
+        ThreadSafeWeakPtr<RealtimeMediaSource> source { };
+    };
+
     GStreamerDisplayCaptureDeviceManager();
     ~GStreamerDisplayCaptureDeviceManager();
 
+    void sessionClosed(const String& path);
+
     Vector<CaptureDevice> m_devices;
 
-    HashMap<String, std::unique_ptr<PipeWireNodeData>> m_sessions;
+    HashMap<String, std::unique_ptr<Session>> m_sessions;
     RefPtr<DesktopPortalScreenCast> m_portal;
     String m_requestingSite;
 };
