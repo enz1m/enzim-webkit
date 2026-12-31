@@ -38,7 +38,6 @@
 #include "PlatformDisplay.h"
 #include "ProcessCapabilities.h"
 #include "SkiaCanvasPolicy.h"
-#include "SkiaRecordingResult.h"
 #include "SkiaUtilities.h"
 #include <atomic>
 #include <wtf/DataLog.h>
@@ -536,21 +535,15 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
 
     ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
 
-    IntRect recordRect(IntPoint(), size());
-    auto recordingData = m_canvasRecordingContext->endRecording();
+    m_canvasRecordingContext->endRecording();
     auto picture = m_pictureRecorder.finishRecordingAsPicture();
-
-    RefPtr<SkiaRecordingResult> recording = SkiaRecordingResult::create(WTF::move(picture), WTF::move(recordingData), recordRect, RenderingMode::Accelerated, false, 1.0);
 
     // Save the surface canvas save count before playback so we can undo any
     // unbalanced saves that the picture introduces.
     auto* surfaceCanvas = m_surface->getCanvas();
     auto surfaceSaveCount = surfaceCanvas->getSaveCount();
 
-#if USE(TEXTURE_MAPPER)
-    ASSERT(!recording->hasFences());
-#endif
-    recording->picture()->playback(surfaceCanvas);
+    picture->playback(surfaceCanvas);
 
     // Undo unbalanced saves from the picture playback on the surface canvas.
     surfaceCanvas->restoreToCount(surfaceSaveCount);
