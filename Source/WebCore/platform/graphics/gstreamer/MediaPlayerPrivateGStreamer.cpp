@@ -393,6 +393,12 @@ void MediaPlayerPrivateGStreamer::load(const String& urlString)
 
     ASSERT(m_pipeline);
     setPlaybinURL(url);
+    if (m_url.protocolIs("mediastream"_s)) {
+        // A hidden player is suspended before its URL tells that it plays a live stream,
+        // which nothing would resume.
+        m_isSuspended = false;
+        m_stateToResume = GST_STATE_VOID_PENDING;
+    }
     setViewportVisibility(player->viewportVisibility());
 
     GST_DEBUG_OBJECT(pipeline(), "preload: %s", convertEnumerationToString(m_preload).utf8());
