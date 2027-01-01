@@ -19,6 +19,10 @@ runtime packaging live in the separate `enzim-webkit-flatpak` project.
 See [fork provenance](FORK.md), [build requirements](BUILDING.md) and the
 original [WebKit README](ReadMe.md).
 
+## Community
+
+Questions, ideas or something to show? Join the [enzimOS forum](https://forum.enzim.dev).
+
 ## License
 
 WebKit and its components retain their upstream licenses and file notices.
